@@ -1,0 +1,155 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root {
+  min-height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  background-color: #060b18;
+  color: #e8edf5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+img, svg, video {
+  max-width: 100%;
+  height: auto;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Luxury background */
+.app-bg {
+  background-color: #060b18;
+  background-image:
+    radial-gradient(ellipse 900px 500px at 10% -10%, rgba(34, 211, 238, 0.18), transparent 60%),
+    radial-gradient(ellipse 700px 500px at 90% 0%, rgba(167, 139, 250, 0.16), transparent 60%),
+    radial-gradient(ellipse 600px 400px at 50% 110%, rgba(212, 175, 55, 0.12), transparent 60%),
+    linear-gradient(180deg, #060b18 0%, #0a1128 50%, #060b18 100%);
+  min-height: 100vh;
+  width: 100%;
+  overflow-x: hidden;
+}
+
+.glass {
+  background: linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.02) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255,255,255,0.12);
+}
+
+.glass-strong {
+  background: linear-gradient(135deg, rgba(17, 26, 51, 0.92) 0%, rgba(10, 17, 40, 0.88) 100%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(212, 175, 55, 0.18);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
+}
+
+.gold-text {
+  background: linear-gradient(135deg, #f6e7a8 0%, #d4af37 40%, #f2d06b 70%, #b8922a 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.accent-line {
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #22d3ee, #a78bfa, #d4af37, transparent);
+}
+
+.roll-pill {
+  transition: all 0.18s ease;
+}
+.roll-pill:hover {
+  transform: translateY(-2px) scale(1.03);
+}
+.roll-pill:active {
+  transform: scale(0.97);
+}
+
+.nav-link {
+  transition: all 0.2s ease;
+}
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-slide-up {
+  animation: fadeSlideUp 0.45s ease-out both;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.10) 50%, rgba(255,255,255,0.04) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0a1128; }
+::-webkit-scrollbar-thumb { background: #2a365a; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #3a4a75; }
+
+/* Print styles */
+@media (max-width: 390px) {
+  .roll-pill {
+    min-width: 2.75rem;
+  }
+}
+
+@media print {
+  body { background: white !important; color: #111 !important; overflow: visible !important; }
+  .app-bg { background: white !important; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  .glass, .glass-strong {
+    background: white !important;
+    border: 1px solid #ccc !important;
+    box-shadow: none !important;
+    color: #111 !important;
+    backdrop-filter: none !important;
+  }
+  .gold-text {
+    background: none !important;
+    -webkit-text-fill-color: #7a5a00 !important;
+    color: #7a5a00 !important;
+  }
+  .text-white, .text-slate-200, .text-slate-300, .text-slate-400 { color: #222 !important; }
+  .text-emerald-400, .text-emerald-300 { color: #047857 !important; }
+  .text-rose-400, .text-rose-300 { color: #be123c !important; }
+  .text-cyan-300, .text-cyan-400 { color: #0e7490 !important; }
+}
+
+.print-only { display: none; }
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  cursor: pointer;
+}
