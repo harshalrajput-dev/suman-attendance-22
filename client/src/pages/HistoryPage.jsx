@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Printer, RefreshCw, CheckCircle2, Clock, Search, FileDown } from 'lucide-react';
 import { api, todayISO, formatDateLong, formatDateShort } from '../lib/api.js';
+import { sortClasses, sortRolls } from '../lib/authRules.js';
 
 const SCHOOL = 'Suman High School - 22 (English Medium)';
 const PRINCIPAL = 'Shivkumar Siddappa Biradar';
@@ -131,7 +132,7 @@ export default function HistoryPage() {
               </tr>
             </thead>
             <tbody>
-              {(classes.length ? classes : defaultClasses).map((c) => {
+              {(sortClasses(classes.length ? classes : defaultClasses)).map((c) => {
                 const r = byClass[c.className];
                 return (
                   <tr key={c.className} className="border-b border-white/5 align-top">
@@ -189,7 +190,7 @@ export default function HistoryPage() {
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {(classes.length ? classes : defaultClasses).map((c) => {
           const r = byClass[c.className];
-          const absent = r?.absentRollNumbers || [];
+          const absent = sortRolls(r?.absentRollNumbers || []);
           return (
             <div key={c.className} className="glass rounded-xl p-4">
               <div className="flex items-center justify-between gap-3 mb-2">
@@ -209,7 +210,7 @@ export default function HistoryPage() {
               </div>
               <div className="mt-2 text-sm">
                 <span className="text-slate-400">Absent Roll No: </span>
-                {r ? (absent.length ? <span className="font-mono text-rose-200">{absent.join(', ')}</span> : <span className="text-emerald-300">None (All Present)</span>) : <span className="text-slate-500 italic">Not marked</span>}
+                {r ? (absent.length ? <span className="font-mono text-rose-200">{absent.map(n=>'#'+n).join(', ')}</span> : <span className="text-emerald-300">None (All Present)</span>) : <span className="text-slate-500 italic">Not marked</span>}
               </div>
             </div>
           );
@@ -226,9 +227,9 @@ export default function HistoryPage() {
 }
 
 const defaultClasses = [
-  { className: '9A', teacherName: "Shraddha Ma'am", total: 65 },
+  { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
   { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
-  { className: '10A', teacherName: "Jayshree Ma'am", total: 52 },
+  { className: '10A', teacherName: "Shailesh Sir", total: 52 },
   { className: '10B', teacherName: 'Praful Sir', total: 58 },
 ];
 

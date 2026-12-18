@@ -15,9 +15,9 @@ A luxury dark-mode, mobile-first **Smart School Attendance Management System** f
 ## Class & Teacher Mapping
 | Class | Class Teacher     | Boys | Girls | Total |
 |------:|-------------------|-----:|------:|------:|
-| 9A    | Shraddha Ma'am    | 32   | 33    | 65    |
+| 9A    | Jayshree Ma'am    | 32   | 33    | 65    |
 | 9B    | Sejal Ma'am       | 33   | 35    | 68    |
-| 10A   | Jayshree Ma'am    | 25   | 27    | 52    |
+| 10A   | Shailesh Sir    | 25   | 27    | 52    |
 | 10B   | Praful Sir        | 33   | 25    | 58    |
 | **Total** |                | **123** | **120** | **243** |
 
@@ -59,3 +59,14 @@ Deploy the `client/dist` folder (or use it in WebIntoApp). No server/port 27017 
 ## Branding
 - SMC logo: `client/public/smc-logo.png`
 - Footer: `Created by Harshal Rajput | Full-Stack Development in Progress`
+
+## Auth + Role Access (Updated)
+- Login screen required (Firebase Auth Email/Password).
+- 6 accounts supported with role-based access from `users/{uid}`:
+  - `principal`: full access to 9A/9B/10A/10B, can mark/edit anytime.
+  - `operator`: view all anytime; mark/edit all classes only in 12:15 PM IST window.
+  - `teacher` (9A/9B/10A/10B): view daily display/history anytime; mark/edit only assigned class in 12:15 PM IST window.
+- Time window rule: marking opens at 12:15 PM IST and stays open after 12:40 PM for the day. UI shows live IST status badge.
+- Ordered report: `Copy / Share Ordered Report` (dashboard + `/report`) outputs 9A->9B->10A->10B with ascending roll numbers (`#3, #12...`).
+
+See `FIREBASE_AUTH_SETUP.md` for account/role doc setup and `firestore.rules` for security rules.

@@ -11,11 +11,12 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../firebase.js";
+import { canMarkClass, isAttendanceWindowOpen, sortClasses, sortRolls } from "./authRules.js";
 
 export const CLASS_DEFS = [
-  { className: "9A", teacherName: "Shraddha Ma'am", boys: 32, girls: 33, total: 65, order: 1 },
+  { className: "9A", teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 65, order: 1 },
   { className: "9B", teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 68, order: 2 },
-  { className: "10A", teacherName: "Jayshree Ma'am", boys: 25, girls: 27, total: 52, order: 3 },
+  { className: "10A", teacherName: "Shailesh Sir", boys: 25, girls: 27, total: 52, order: 3 },
   { className: "10B", teacherName: "Praful Sir", boys: 33, girls: 25, total: 58, order: 4 },
 ];
 
@@ -107,8 +108,7 @@ export async function ensureSeeded() {
 
 export const api = {
   getClasses: async () => {
-    // Fixed class metadata (keeps app working even offline-first before seed)
-    return CLASS_DEFS.map((c) => ({ ...c }));
+    return sortClasses(CLASS_DEFS.map((c) => ({ ...c })));
   },
 
   getStudents: async (className) => {
@@ -118,24 +118,27 @@ export const api = {
     const snap = await getDocs(query(collection(db, "students"), where("className", "==", className)));
     let students = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-    // Auto-seed this class if missing
     if (students.length === 0) {
-      const batch = writeBatch(db);
-      for (let roll = 1; roll <= classInfo.total; roll++) {
-        const id = studentDocId(className, roll);
-        batch.set(doc(db, "students", id), {
-          className,
-          rollNumber: roll,
-          name: "",
-          gender: "",
-        });
+      try {
+        const batch = writeBatch(db);
+        for (let roll = 1; roll <= classInfo.total; roll++) {
+          const id = studentDocId(className, roll);
+          batch.set(doc(db, "students", id), {
+            className,
+            rollNumber: roll,
+            name: "",
+            gender: "",
+          });
+        }
+        await batch.commit();
+        const snap2 = await getDocs(query(collection(db, "students"), where("className", "==", className)));
+        students = snap2.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (err) {
+        console.warn("Auto-seed blocked by rules (view-only access):", err?.message || err);
       }
-      await batch.commit();
-      const snap2 = await getDocs(query(collection(db, "students"), where("className", "==", className)));
-      students = snap2.docs.map((d) => ({ id: d.id, ...d.data() }));
     }
 
-    students.sort((a, b) => (a.rollNumber || 0) - (b.rollNumber || 0));
+    students.sort((a, b) => (Number(a.rollNumber) || 0) - (Number(b.rollNumber) || 0));
     // Keep `_id` field for compatibility with existing UI code
     students = students.map((s) => ({ ...s, _id: s.id }));
     return { classInfo, students };
@@ -159,14 +162,15 @@ export const api = {
       const ref = doc(db, "attendance", attendanceDocId(date, className));
       const snap = await getDoc(ref);
       if (!snap.exists()) return [];
-      return [{ id: snap.id, ...snap.data() }];
+      const data = { id: snap.id, ...snap.data() };
+      data.absentRollNumbers = sortRolls(data.absentRollNumbers || []);
+      return [data];
     }
 
     if (date) {
       const snap = await getDocs(query(collection(db, "attendance"), where("date", "==", date)));
-      const records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      records.sort((a, b) => (a.className || "").localeCompare(b.className || ""));
-      return records;
+      const records = snap.docs.map((d) => ({ id: d.id, ...d.data(), absentRollNumbers: sortRolls(d.data().absentRollNumbers || []) }));
+      return sortClasses(records);
     }
 
     // fallback: recent records (limited client-side)
@@ -180,26 +184,36 @@ export const api = {
     let records = [];
     if (className) {
       const snap = await getDocs(query(collection(db, "attendance"), where("className", "==", className)));
-      records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      records = snap.docs.map((d) => ({ id: d.id, ...d.data(), absentRollNumbers: sortRolls(d.data().absentRollNumbers || []) }));
     } else {
       const snap = await getDocs(collection(db, "attendance"));
-      records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      records = snap.docs.map((d) => ({ id: d.id, ...d.data(), absentRollNumbers: sortRolls(d.data().absentRollNumbers || []) }));
     }
-    records.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (a.className || "").localeCompare(b.className || ""));
+    records.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (["9A","9B","10A","10B"].indexOf(a.className) - ["9A","9B","10A","10B"].indexOf(b.className)));
     return records.slice(0, 200);
   },
 
-  saveAttendance: async (payload) => {
+  saveAttendance: async (payload, profile) => {
     const { date, className, absentRollNumbers } = payload;
+    if (!profile) throw new Error("Not authenticated.");
+    if (!canMarkClass(profile, className, new Date())) {
+      const windowOpen = isAttendanceWindowOpen(new Date());
+      if (profile.role === "teacher" && profile.assignedClass !== className) {
+        throw new Error("You can mark attendance only for your assigned class.");
+      }
+      if (!windowOpen && profile.role !== "principal") {
+        throw new Error("Attendance marking opens at 12:15 PM IST.");
+      }
+      throw new Error("You are not allowed to mark this class attendance.");
+    }
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Valid date (YYYY-MM-DD) is required");
     const classInfo = getClassDef(className);
     if (!classInfo) throw new Error("Class not found");
 
     const cleaned = Array.isArray(absentRollNumbers) ? absentRollNumbers : [];
-    const unique = [...new Set(cleaned.map((n) => Number(n)))].filter(
+    const unique = sortRolls([...new Set(cleaned.map((n) => Number(n)))].filter(
       (n) => Number.isInteger(n) && n >= 1 && n <= classInfo.total
-    );
-    unique.sort((a, b) => a - b);
+    ));
 
     const record = {
       date,
@@ -210,6 +224,9 @@ export const api = {
       absentCount: unique.length,
       totalStudents: classInfo.total,
       markedAt: new Date().toISOString(),
+      markedByUid: profile.uid || "",
+      markedByRole: profile.role || "",
+      markedByName: profile.name || "",
     };
 
     const ref = doc(db, "attendance", attendanceDocId(date, className));

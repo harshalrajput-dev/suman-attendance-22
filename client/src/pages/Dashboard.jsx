@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Users, UserCheck, School, CalendarDays, Copy, CheckCircle2, Clock, ArrowRight, Sparkles, BookOpenCheck, Database, RefreshCw } from 'lucide-react';
+import { Users, UserCheck, School, CalendarDays, Copy, CheckCircle2, Clock, ArrowRight, Sparkles, BookOpenCheck, Database, RefreshCw, FileText, Lock } from 'lucide-react';
 import { api, todayISO, formatDateLong, seedDatabase } from '../lib/api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { canMarkClass, canSeed, isAttendanceWindowOpen, sortClasses, sortRolls } from '../lib/authRules.js';
 
 const SCHOOL = 'Suman High School - 22 (English Medium)';
 const PRINCIPAL = 'Shivkumar Siddappa Biradar';
 
 export default function Dashboard() {
+  const { profile } = useAuth();
   const [classes, setClasses] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -14,7 +17,11 @@ export default function Dashboard() {
   const [copied, setCopied] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [notice, setNotice] = useState('');
+  const [now, setNow] = useState(new Date());
   const today = todayISO();
+
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
+  const windowOpen = isAttendanceWindowOpen(now);
 
   const load = async (mountedRef = { current: true }) => {
     setLoading(true);
@@ -22,8 +29,8 @@ export default function Dashboard() {
     try {
       const [cls, att] = await Promise.all([api.getClasses(), api.getAttendance(today)]);
       if (!mountedRef.current) return;
-      setClasses(cls);
-      setAttendance(att);
+      setClasses(sortClasses(cls));
+      setAttendance(sortClasses(att));
     } catch (e) {
       if (!mountedRef.current) return;
       setError(e.message || 'Failed to load dashboard data.');
@@ -39,6 +46,7 @@ export default function Dashboard() {
   }, [today]);
 
   const handleSeed = async () => {
+    if (!canSeed(profile)) { setError('Only Principal/Computer Operator can seed data.'); return; }
     setSeeding(true);
     setNotice('');
     setError('');
@@ -55,11 +63,7 @@ export default function Dashboard() {
 
   const totals = useMemo(() => {
     const t = { classes: classes.length, boys: 0, girls: 0, total: 0 };
-    for (const c of classes) {
-      t.boys += c.boys || 0;
-      t.girls += c.girls || 0;
-      t.total += c.total || 0;
-    }
+    for (const c of classes) { t.boys += c.boys || 0; t.girls += c.girls || 0; t.total += c.total || 0; }
     return t;
   }, [classes]);
 
@@ -74,22 +78,17 @@ export default function Dashboard() {
     lines.push(`*${SCHOOL}*`);
     lines.push(`Principal: ${PRINCIPAL}`);
     lines.push(`Date: ${formatDateLong(today)}`);
-    lines.push(`Academic Year: 2026–27`);
+    lines.push(`Academic Year: 2026-27`);
     lines.push('');
     lines.push('*Daily Attendance Report*');
     lines.push('--------------------------------');
-    let totalPresent = 0;
-    let totalAbsent = 0;
-    let totalStudents = 0;
-    let markedCount = 0;
-    for (const c of classes) {
+    let totalPresent = 0; let totalAbsent = 0; let totalStudents = 0; let markedCount = 0;
+    for (const c of sortClasses(classes)) {
       const rec = attendanceByClass[c.className];
       if (rec) {
         markedCount++;
-        totalPresent += rec.presentCount;
-        totalAbsent += rec.absentCount;
-        totalStudents += rec.totalStudents;
-        const absents = rec.absentRollNumbers.length ? rec.absentRollNumbers.join(', ') : 'None';
+        totalPresent += rec.presentCount; totalAbsent += rec.absentCount; totalStudents += rec.totalStudents;
+        const absents = (rec.absentRollNumbers || []).length ? sortRolls(rec.absentRollNumbers).map((n) => `#${n}`).join(', ') : 'None';
         lines.push(`*${c.className}* (${c.teacherName})`);
         lines.push(`Present: ${rec.presentCount}/${rec.totalStudents} | Absent: ${rec.absentCount}`);
         lines.push(`Absent Roll No: ${absents}`);
@@ -102,8 +101,8 @@ export default function Dashboard() {
       }
     }
     lines.push('--------------------------------');
-    lines.push(`*Grand Summary*`);
-    lines.push(`Classes Marked: ${markedCount}/${classes.length}`);
+    lines.push('*Grand Summary*');
+    lines.push(`Classes Marked: ${markedCount}/${classes.length || 4}`);
     lines.push(`Present: ${totalPresent}/${totalStudents}`);
     lines.push(`Absent: ${totalAbsent}`);
     lines.push('');
@@ -113,28 +112,16 @@ export default function Dashboard() {
 
   const handleCopy = async () => {
     const text = buildWhatsAppReport();
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      setCopied(true); setTimeout(() => setCopied(false), 2000);
     }
   };
 
   return (
     <div className="space-y-6 sm:space-y-8 fade-slide-up">
-      {/* Hero / Welcome */}
       <section className="glass-strong rounded-2xl p-4 sm:p-7 relative overflow-hidden">
         <div className="absolute -top-24 -right-24 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl pointer-events-none" />
         <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
@@ -144,12 +131,8 @@ export default function Dashboard() {
               <Sparkles size={12} className="flex-shrink-0" />
               <span className="truncate">Principal & Computer Sir Live Dashboard</span>
             </div>
-            <h2 className="font-display text-[1.6rem] sm:text-4xl font-bold text-white leading-tight">
-              Welcome to <span className="gold-text">Smart Attendance</span>
-            </h2>
-            <p className="mt-2 text-slate-300 text-sm sm:text-base max-w-2xl leading-relaxed">
-              {SCHOOL} &bull; Principal: <span className="text-slate-100 font-medium">{PRINCIPAL}</span>
-            </p>
+            <h2 className="font-display text-[1.6rem] sm:text-4xl font-bold text-white leading-tight">Welcome to <span className="gold-text">Smart Attendance</span></h2>
+            <p className="mt-2 text-slate-300 text-sm sm:text-base max-w-2xl leading-relaxed">{SCHOOL} &bull; Principal: <span className="text-slate-100 font-medium">{PRINCIPAL}</span></p>
             <div className="mt-4 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 text-sm">
               <span className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-slate-200 min-w-0">
                 <CalendarDays size={15} className="text-cyan-300 flex-shrink-0" />
@@ -159,55 +142,40 @@ export default function Dashboard() {
               <span className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-slate-200">
                 <BookOpenCheck size={15} className="text-amber-300 flex-shrink-0" />
                 <span className="text-slate-400">Academic Year:</span>
-                <span className="font-semibold text-amber-200">2026–27</span>
+                <span className="font-semibold text-amber-200">2026-27</span>
+              </span>
+              <span className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-slate-200 ${windowOpen ? 'bg-emerald-500/10 border-emerald-400/30' : 'bg-amber-500/10 border-amber-400/30'}`}>
+                <Clock size={15} className={windowOpen ? 'text-emerald-300 flex-shrink-0' : 'text-amber-300 flex-shrink-0'} />
+                <span className="font-medium">{windowOpen ? 'Attendance Open (12:15 PM+)' : 'Attendance Marking Opens at 12:15 PM'}</span>
               </span>
             </div>
           </div>
           <div className="flex-shrink-0 w-full lg:w-auto space-y-2">
-            <button
-              onClick={handleCopy}
-              className="group w-full lg:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3.5 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400 transition-all active:scale-[0.98]"
-            >
+            <button onClick={handleCopy} className="group w-full lg:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3.5 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400 transition-all active:scale-[0.98]">
               {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />}
-              {copied ? 'Copied for WhatsApp!' : 'Copy WhatsApp Report'}
+              {copied ? 'Copied for WhatsApp!' : 'Copy / Share Ordered Report'}
             </button>
             <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={handleSeed}
-                disabled={seeding}
-                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-medium disabled:opacity-60"
-              >
+              <button onClick={handleSeed} disabled={seeding || !canSeed(profile)} className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-medium disabled:opacity-60" title={canSeed(profile) ? 'Seed class/student data' : 'Only Principal/Operator can seed'}>
                 <Database size={14} className="text-amber-300" />
                 {seeding ? 'Seeding...' : 'Seed Data'}
               </button>
-              <button
-                onClick={() => load({ current: true })}
-                disabled={loading}
-                className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-medium disabled:opacity-60"
-              >
+              <button onClick={() => load({ current: true })} disabled={loading} className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-medium disabled:opacity-60">
                 <RefreshCw size={14} className={loading ? 'animate-spin text-cyan-300' : 'text-cyan-300'} />
                 Refresh
               </button>
             </div>
-            <p className="text-[11px] text-slate-400 text-center lg:text-right">One-click report • Firebase Firestore connected</p>
+            <div className="flex items-center justify-center lg:justify-end gap-2 text-[11px] text-slate-400">
+              <Link to="/report" className="inline-flex items-center gap-1.5 text-cyan-300 hover:text-cyan-200"><FileText size={12}/>Open full ordered report</Link>
+              <span>• Firebase connected</span>
+            </div>
           </div>
         </div>
       </section>
 
-      {error && (
-        <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-rose-200 text-sm">
-          <span className="font-semibold">Could not load live data:</span> {error}
-          <span className="text-rose-300/80"> — Check Firebase Firestore rules/connection (internet required for first load).</span>
-        </div>
-      )}
+      {error && <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-rose-200 text-sm"><span className="font-semibold">Could not load live data:</span> {error} <span className="text-rose-300/80">— Check Firebase Firestore rules/connection (internet required for first load).</span></div>}
+      {notice && <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-emerald-200 text-sm">{notice}</div>}
 
-      {notice && (
-        <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-emerald-200 text-sm">
-          {notice}
-        </div>
-      )}
-
-      {/* KPI Cards */}
       <section>
         <div className="flex items-center justify-between mb-4 gap-3">
           <h3 className="text-sm font-semibold tracking-wider uppercase text-slate-300">School Overview</h3>
@@ -221,29 +189,25 @@ export default function Dashboard() {
         </div>
       </section>
 
-      {/* Class-wise status */}
       <section>
         <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
           <div>
             <h3 className="text-sm font-semibold tracking-wider uppercase text-slate-300">Today's Class-wise Attendance</h3>
             <p className="text-xs text-slate-500 mt-0.5">Live status for {formatDateLong(today)}</p>
           </div>
-          <Link to="/history" className="text-xs text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1">
-            View past records <ArrowRight size={13} />
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/report" className="text-xs text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1"><FileText size={13} /> Ordered Report</Link>
+            <Link to="/history" className="text-xs text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1">View past records <ArrowRight size={13} /></Link>
+          </div>
         </div>
-
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(loading ? placeholderClasses : classes).map((c) => {
+          {(loading ? placeholderClasses : sortClasses(classes)).map((c) => {
             const rec = attendanceByClass[c.className];
-            return (
-              <ClassStatusCard key={c.className} cls={c} record={rec} loading={loading} />
-            );
+            return <ClassStatusCard key={c.className} cls={c} record={rec} loading={loading} canMark={canMarkClass(profile, c.className, now)} windowOpen={windowOpen} profile={profile} />;
           })}
         </div>
       </section>
 
-      {/* Grand summary bar */}
       <section className="glass rounded-2xl p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -252,8 +216,8 @@ export default function Dashboard() {
           </div>
           <div className="grid grid-cols-3 gap-2 sm:gap-3 w-full sm:w-auto">
             <SummaryPill label="Marked" value={`${Object.keys(attendanceByClass).length}/4`} color="cyan" />
-            <SummaryPill label="Present" value={attendance.reduce((s, a) => s + a.presentCount, 0)} color="emerald" />
-            <SummaryPill label="Absent" value={attendance.reduce((s, a) => s + a.absentCount, 0)} color="rose" />
+            <SummaryPill label="Present" value={attendance.reduce((s, a) => s + (a.presentCount || 0), 0)} color="emerald" />
+            <SummaryPill label="Absent" value={attendance.reduce((s, a) => s + (a.absentCount || 0), 0)} color="rose" />
           </div>
         </div>
       </section>
@@ -262,9 +226,9 @@ export default function Dashboard() {
 }
 
 const placeholderClasses = [
-  { className: '9A', teacherName: "Shraddha Ma'am", boys: 32, girls: 33, total: 65 },
+  { className: '9A', teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 65 },
   { className: '9B', teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 68 },
-  { className: '10A', teacherName: "Jayshree Ma'am", boys: 25, girls: 27, total: 52 },
+  { className: '10A', teacherName: "Shailesh Sir", boys: 25, girls: 27, total: 52 },
   { className: '10B', teacherName: 'Praful Sir', boys: 33, girls: 25, total: 58 },
 ];
 
@@ -282,21 +246,20 @@ function KpiCard({ icon: Icon, label, value, accent, loading }) {
       <div className="relative flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
           <p className="text-[11px] sm:text-sm text-slate-400 font-medium leading-snug">{label}</p>
-          <p className="mt-2 text-2xl sm:text-3xl font-bold text-white font-display">
-            {loading ? <span className="inline-block h-8 w-16 rounded skeleton" /> : value}
-          </p>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold text-white font-display">{loading ? <span className="inline-block h-8 w-16 rounded skeleton" /> : value}</p>
         </div>
-        <div className={`h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white/5 ring-1 ${a.split(' ').slice(3).join(' ')} flex items-center justify-center flex-shrink-0 ${a.split(' ')[2]}`}>
-          <Icon size={18} />
-        </div>
+        <div className={`h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white/5 ring-1 ${a.split(' ').slice(3).join(' ')} flex items-center justify-center flex-shrink-0 ${a.split(' ')[2]}`}><Icon size={18} /></div>
       </div>
     </div>
   );
 }
 
-function ClassStatusCard({ cls, record, loading }) {
+function ClassStatusCard({ cls, record, loading, canMark, windowOpen, profile }) {
   const marked = !!record;
-  const absent = record?.absentRollNumbers || [];
+  const absent = sortRolls(record?.absentRollNumbers || []);
+  const blockedReason = !canMark
+    ? (profile?.role === 'teacher' && profile?.assignedClass !== cls.className ? 'Assigned class only' : (!windowOpen && profile?.role !== 'principal' ? 'Opens 12:15 PM IST' : 'No access'))
+    : '';
   return (
     <div className="glass rounded-2xl p-5 hover:border-amber-400/20 transition-colors">
       <div className="flex items-start justify-between gap-3">
@@ -311,56 +274,27 @@ function ClassStatusCard({ cls, record, loading }) {
         </div>
         <div>
           {marked ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold">
-              <CheckCircle2 size={12} /> Marked
-            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold"><CheckCircle2 size={12} /> Marked</span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300 text-[11px] font-semibold">
-              <Clock size={12} /> Pending
-            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300 text-[11px] font-semibold"><Clock size={12} /> Pending</span>
           )}
         </div>
       </div>
-
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-        <div className="rounded-lg bg-white/5 py-2.5 px-2">
-          <p className="text-[10px] uppercase tracking-wider text-slate-400">Total</p>
-          <p className="text-lg font-bold text-slate-100">{cls.total}</p>
-        </div>
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/10 py-2.5 px-2">
-          <p className="text-[10px] uppercase tracking-wider text-emerald-400/80">Present</p>
-          <p className="text-lg font-bold text-emerald-300">{marked ? record.presentCount : '—'}</p>
-        </div>
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/10 py-2.5 px-2">
-          <p className="text-[10px] uppercase tracking-wider text-rose-400/80">Absent</p>
-          <p className="text-lg font-bold text-rose-300">{marked ? record.absentCount : '—'}</p>
-        </div>
+        <div className="rounded-lg bg-white/5 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-slate-400">Total</p><p className="text-lg font-bold text-slate-100">{cls.total}</p></div>
+        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/10 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-emerald-400/80">Present</p><p className="text-lg font-bold text-emerald-300">{marked ? record.presentCount : '—'}</p></div>
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/10 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-rose-400/80">Absent</p><p className="text-lg font-bold text-rose-300">{marked ? record.absentCount : '—'}</p></div>
       </div>
-
       <div className="mt-4">
         <p className="text-[11px] text-slate-400 mb-1.5">Absent Roll Numbers:</p>
-        {loading ? (
-          <div className="h-5 w-32 rounded skeleton" />
-        ) : marked ? (
-          absent.length > 0 ? (
-            <p className="text-sm text-rose-200 break-words">
-              <span className="font-mono">{absent.join(', ')}</span>
-            </p>
-          ) : (
-            <p className="text-sm text-emerald-300 font-medium">All Present ✓</p>
-          )
-        ) : (
-          <p className="text-sm text-slate-500 italic">Attendance not marked yet</p>
-        )}
+        {loading ? <div className="h-5 w-32 rounded skeleton" /> : marked ? (
+          absent.length > 0 ? <p className="text-sm text-rose-200 break-words"><span className="font-mono">{absent.join(', ')}</span></p> : <p className="text-sm text-emerald-300 font-medium">All Present ✓</p>
+        ) : <p className="text-sm text-slate-500 italic">Attendance not marked yet</p>}
       </div>
-
       <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between gap-3">
         <p className="text-[11px] text-slate-500">Boys: {cls.boys} &bull; Girls: {cls.girls}</p>
-        <Link
-          to={`/class/${cls.className}`}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 transition-colors min-h-[44px] px-1"
-        >
-          {marked ? 'Edit Attendance' : 'Mark Attendance'} <ArrowRight size={13} />
+        <Link to={`/class/${cls.className}`} className={`inline-flex items-center gap-1.5 text-xs font-medium transition-colors min-h-[44px] px-1 ${canMark ? 'text-cyan-300 hover:text-cyan-200' : 'text-amber-300 hover:text-amber-200'}`}>
+          {canMark ? (marked ? 'Edit Attendance' : 'Mark Attendance') : (<><Lock size={12} /> View ({blockedReason})</>)} <ArrowRight size={13} />
         </Link>
       </div>
     </div>
@@ -368,11 +302,7 @@ function ClassStatusCard({ cls, record, loading }) {
 }
 
 function SummaryPill({ label, value, color }) {
-  const colors = {
-    cyan: 'bg-cyan-500/10 border-cyan-400/30 text-cyan-200',
-    emerald: 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200',
-    rose: 'bg-rose-500/10 border-rose-400/30 text-rose-200',
-  };
+  const colors = { cyan: 'bg-cyan-500/10 border-cyan-400/30 text-cyan-200', emerald: 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200', rose: 'bg-rose-500/10 border-rose-400/30 text-rose-200' };
   return (
     <div className={`px-2 sm:px-4 py-2.5 rounded-xl border ${colors[color]} text-center min-w-0 sm:min-w-[90px]`}>
       <p className="text-[9px] sm:text-[10px] uppercase tracking-wider opacity-80">{label}</p>

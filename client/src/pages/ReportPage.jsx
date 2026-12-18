@@ -1,0 +1,170 @@
+import { useEffect, useMemo, useState } from 'react';
+import { CalendarDays, Copy, CheckCircle2, RefreshCw, Printer, FileText } from 'lucide-react';
+import { api, todayISO, formatDateLong } from '../lib/api.js';
+import { sortClasses, sortRolls } from '../lib/authRules.js';
+
+const SCHOOL = 'Suman High School - 22 (English Medium)';
+const PRINCIPAL = 'Shivkumar Siddappa Biradar';
+
+export default function ReportPage() {
+  const [date, setDate] = useState(todayISO());
+  const [classes, setClasses] = useState([]);
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const load = async (d) => {
+    setLoading(true);
+    setError('');
+    try {
+      const [cls, recs] = await Promise.all([api.getClasses(), api.getAttendance(d)]);
+      setClasses(sortClasses(cls));
+      setRecords(sortClasses(recs));
+    } catch (e) {
+      setError(e.message || 'Failed to load report data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(date); }, [date]);
+
+  const byClass = useMemo(() => {
+    const m = {};
+    for (const r of records) m[r.className] = { ...r, absentRollNumbers: sortRolls(r.absentRollNumbers || []) };
+    return m;
+  }, [records]);
+
+  const reportText = useMemo(() => {
+    const lines = [];
+    lines.push(SCHOOL);
+    lines.push(`Principal: ${PRINCIPAL}`);
+    lines.push(`Date: ${formatDateLong(date)}`);
+    lines.push('Academic Year: 2026-27');
+    lines.push('');
+    lines.push('DAILY ATTENDANCE REPORT (CLASS-WISE, ROLL ORDER)');
+    lines.push('------------------------------------------------');
+    let totalPresent = 0;
+    let totalAbsent = 0;
+    let totalStudents = 0;
+    let markedCount = 0;
+    for (const c of sortClasses(classes.length ? classes : [
+      { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
+      { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
+      { className: '10A', teacherName: "Shailesh Sir", total: 52 },
+      { className: '10B', teacherName: 'Praful Sir', total: 58 },
+    ])) {
+      const r = byClass[c.className];
+      lines.push(`${c.className} (${c.teacherName})`);
+      if (r) {
+        markedCount++;
+        totalPresent += r.presentCount;
+        totalAbsent += r.absentCount;
+        totalStudents += r.totalStudents;
+        const abs = sortRolls(r.absentRollNumbers || []);
+        lines.push(`Present: ${r.presentCount}/${r.totalStudents} | Absent: ${r.absentCount}`);
+        lines.push(`Absent Roll Numbers: ${abs.length ? abs.map((n) => `#${n}`).join(', ') : 'None'}`);
+      } else {
+        totalStudents += c.total;
+        lines.push(`Present: -/${c.total} | Absent: -`);
+        lines.push('Status: PENDING (Not marked yet)');
+      }
+      lines.push('');
+    }
+    lines.push('------------------------------------------------');
+    lines.push('GRAND SUMMARY');
+    lines.push(`Classes Marked: ${markedCount}/${(classes.length || 4)}`);
+    lines.push(`Present: ${totalPresent}/${totalStudents}`);
+    lines.push(`Absent: ${totalAbsent}`);
+    lines.push('');
+    lines.push('Sent via Smart Attendance System');
+    return lines.join('\n');
+  }, [classes, byClass, date]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(reportText);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = reportText;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const displayClasses = sortClasses(classes.length ? classes : [
+    { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
+    { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
+    { className: '10A', teacherName: "Shailesh Sir", total: 52 },
+    { className: '10B', teacherName: 'Praful Sir', total: 58 },
+  ]);
+
+  return (
+    <div className="space-y-6 fade-slide-up">
+      <section className="glass-strong rounded-2xl p-5 sm:p-6 no-print">
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-cyan-300/80 mb-1">Computer Operator / Principal</p>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">Ordered Attendance <span className="gold-text">Copy / Share Report</span></h2>
+            <p className="text-slate-300 mt-2 text-sm">Class-wise report in strict order (9A, 9B, 10A, 10B) with ascending roll numbers. Ready to copy or share on WhatsApp.</p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3 w-full lg:w-auto">
+            <label className="block w-full sm:w-auto">
+              <span className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1.5"><CalendarDays size={12} className="inline mr-1 -mt-0.5" />Select Date</span>
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full sm:w-auto min-h-[44px] bg-[#0a1128] border border-white/15 rounded-xl px-4 py-2.5 text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400/40" />
+            </label>
+            <div className="grid grid-cols-2 sm:flex gap-3">
+              <button onClick={() => load(date)} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-sm"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh</button>
+              <button onClick={() => window.print()} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-sm"><Printer size={16} /> Print</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {error && <div className="no-print rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-rose-200 text-sm">{error}</div>}
+
+      <section className="glass-strong rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <FileText size={18} className="text-amber-300" />
+            <div>
+              <h3 className="font-display text-xl font-semibold text-white">WhatsApp / Copy-Ready Report</h3>
+              <p className="text-xs text-slate-400">Strict class order: 9A → 9B → 10A → 10B • Roll numbers ascending</p>
+            </div>
+          </div>
+          <button onClick={copy} className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400">
+            {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />} {copied ? 'Copied!' : 'Copy / Share Ordered Report'}
+          </button>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-[#071022] p-4 overflow-auto">
+          <pre className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-100 font-mono">{reportText}</pre>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {displayClasses.map((c) => {
+          const r = byClass[c.className];
+          const abs = sortRolls(r?.absentRollNumbers || []);
+          return (
+            <div key={c.className} className="glass rounded-xl p-4">
+              <div className="flex items-center justify-between gap-3 mb-2">
+                <div><span className="font-display font-bold gold-text text-lg">{c.className}</span> <span className="text-slate-400 text-sm">{c.teacherName}</span></div>
+                {r ? <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300">Marked</span> : <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300">Pending</span>}
+              </div>
+              <div className="text-sm text-slate-300 mb-2"><span className="text-slate-400">Present:</span> <span className="text-emerald-300 font-semibold">{r ? r.presentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Absent:</span> <span className="text-rose-300 font-semibold">{r ? r.absentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Total:</span> <span className="text-slate-100 font-semibold">{c.total}</span></div>
+              <p className="text-[11px] text-slate-400 mb-1">Absent Roll Numbers (ascending):</p>
+              <p className="text-sm font-mono text-rose-200 break-words">{r ? (abs.length ? abs.map((n) => `#${n}`).join(', ') : 'None (All Present)') : 'Not marked'}</p>
+            </div>
+          );
+        })}
+      </section>
+    </div>
+  );
+}

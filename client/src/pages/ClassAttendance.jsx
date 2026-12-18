@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { CalendarDays, Save, Search, RotateCcw, CheckCircle2, XCircle, UserPlus, X, ArrowLeft, Users, AlertCircle } from 'lucide-react';
+import { CalendarDays, Save, Search, RotateCcw, CheckCircle2, XCircle, UserPlus, X, ArrowLeft, Users, AlertCircle, Lock, Clock } from 'lucide-react';
 import { api, todayISO, formatDateLong } from '../lib/api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { canMarkClass, isAttendanceWindowOpen, sortRolls } from '../lib/authRules.js';
 
 export default function ClassAttendance() {
   const { className } = useParams();
+  const { profile } = useAuth();
   const [classInfo, setClassInfo] = useState(null);
   const [students, setStudents] = useState([]);
   const [date, setDate] = useState(todayISO());
@@ -17,6 +20,11 @@ export default function ClassAttendance() {
   const [showNamesModal, setShowNamesModal] = useState(false);
   const [nameEdits, setNameEdits] = useState({});
   const [savingNames, setSavingNames] = useState(false);
+  const [now, setNow] = useState(new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
+  const windowOpen = isAttendanceWindowOpen(now);
+  const canMark = canMarkClass(profile, className, now);
+  const isAssignedTeacherMismatch = profile?.role === 'teacher' && profile.assignedClass !== className;
 
   const showToast = (type, message) => {
     setToast({ type, message });
@@ -85,7 +93,7 @@ export default function ClassAttendance() {
     });
   };
 
-  const markAllPresent = () => setAbsentSet(new Set());
+  const markAllPresent = () => { if (!canMark) return; setAbsentSet(new Set()); };
   const markAllAbsent = () => {
     if (!classInfo) return;
     const all = new Set();
@@ -121,10 +129,12 @@ export default function ClassAttendance() {
   }, [students, search]);
 
   const handleNameChange = (id, field, value) => {
+    if (!canMark) return;
     setNameEdits((prev) => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   };
 
   const saveNames = async () => {
+    if (!canMark) { showToast('error', 'You do not have permission to edit student names for this class.'); return; }
     setSavingNames(true);
     try {
       const updates = students.filter((s) => {
@@ -216,7 +226,7 @@ export default function ClassAttendance() {
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-sm font-medium transition-colors"
             >
               <UserPlus size={16} className="text-purple-300" />
-              Edit Student Names
+              {canMark ? 'Edit Student Names' : 'View Student Names'}
             </button>
           </div>
         </div>
@@ -237,10 +247,10 @@ export default function ClassAttendance() {
           <p className="mt-1 text-2xl font-bold font-display text-rose-300 flex items-center gap-2"><XCircle size={20} /> {absentCount}</p>
         </div>
         <div className="glass rounded-xl p-3.5 sm:p-4 flex flex-col justify-center gap-2 min-h-[92px]">
-          <button onClick={markAllPresent} className="text-xs px-3 py-2.5 min-h-[40px] rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-emerald-200 hover:bg-emerald-500/20 transition-colors">
+          <button onClick={markAllPresent} disabled={!canMark} className="text-xs px-3 py-2.5 min-h-[40px] rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-emerald-200 hover:bg-emerald-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
             Mark All Present
           </button>
-          <button onClick={markAllAbsent} className="text-xs px-3 py-2.5 min-h-[40px] rounded-lg bg-rose-500/10 border border-rose-400/30 text-rose-200 hover:bg-rose-500/20 transition-colors">
+          <button onClick={markAllAbsent} disabled={!canMark} className="text-xs px-3 py-2.5 min-h-[40px] rounded-lg bg-rose-500/10 border border-rose-400/30 text-rose-200 hover:bg-rose-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
             Mark All Absent
           </button>
         </div>
@@ -254,6 +264,24 @@ export default function ClassAttendance() {
             <p className="text-xs text-slate-400 mt-1">
               Tap a roll number to toggle. <span className="text-emerald-300">Green = Present</span>, <span className="text-rose-300">Red = Absent</span>.
             </p>
+            <div className="mt-2">
+              {!canMark && (
+                <span className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-amber-200 text-[11px] font-medium">
+                  <Lock size={12} />
+                  {isAssignedTeacherMismatch ? 'View only: this is not your assigned class.' : (!windowOpen && profile?.role !== 'principal' ? 'View only until 12:15 PM IST. Marking opens at 12:15 PM.' : 'View only for this account.')}
+                </span>
+              )}
+              {canMark && profile?.role !== 'principal' && (
+                <span className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-emerald-200 text-[11px] font-medium">
+                  <Clock size={12} /> Attendance Open (12:15 PM+)
+                </span>
+              )}
+              {canMark && profile?.role === 'principal' && (
+                <span className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-400/30 text-cyan-200 text-[11px] font-medium">
+                  <CheckCircle2 size={12} /> Principal access: can mark/edit anytime
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:flex-none">
@@ -283,7 +311,8 @@ export default function ClassAttendance() {
                 key={s._id || s.rollNumber}
                 onClick={() => toggleRoll(s.rollNumber)}
                 title={hasName ? `${s.rollNumber}. ${s.name}${isAbsent ? ' (Absent)' : ' (Present)'}` : `Roll ${s.rollNumber}${isAbsent ? ' (Absent)' : ' (Present)'}`}
-                className={`roll-pill relative min-h-[48px] sm:min-h-[52px] w-full rounded-xl border text-sm sm:text-base font-semibold flex items-center justify-center select-none touch-manipulation ${
+                disabled={!canMark}
+                className={`roll-pill relative min-h-[48px] sm:min-h-[52px] w-full rounded-xl border text-sm sm:text-base font-semibold flex items-center justify-center select-none touch-manipulation ${!canMark ? 'opacity-70 cursor-not-allowed' : ''} ${
                   isAbsent
                     ? 'bg-rose-500/20 border-rose-400/60 text-rose-100 shadow-[0_0_0_1px_rgba(251,113,133,0.2)]'
                     : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/25'

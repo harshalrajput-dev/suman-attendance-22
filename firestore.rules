@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasUserDoc() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function role() {
+      return hasUserDoc() ? userDoc().data.role : "";
+    }
+
+    function assignedClass() {
+      return hasUserDoc() ? userDoc().data.assignedClass : "";
+    }
+
+    function isPrincipal() {
+      return hasUserDoc() && role() == "principal";
+    }
+
+    function isOperator() {
+      return hasUserDoc() && role() == "operator";
+    }
+
+    function isTeacher() {
+      return hasUserDoc() && role() == "teacher";
+    }
+
+    function isKnownClass(className) {
+      return className in ["9A", "9B", "10A", "10B"];
+    }
+
+    // Attendance marking window: 12:15 PM IST onward for the day.
+    // Firestore request.time is UTC. 12:15 PM IST = 06:45 AM UTC.
+    function isAfter1215IST() {
+      return request.time.toMillis() % 86400000 >= 24300000; // 06:45:00 UTC
+    }
+
+    function canWriteAttendanceClass(className) {
+      return isPrincipal()
+        || (isOperator() && isKnownClass(className) && isAfter1215IST())
+        || (isTeacher() && isKnownClass(className) && assignedClass() == className && isAfter1215IST());
+    }
+
+    function validAttendance() {
+      return request.resource.data.keys().hasAll(["date", "className", "teacherName", "absentRollNumbers", "presentCount", "absentCount", "totalStudents", "markedAt", "markedByUid", "markedByRole", "markedByName"])
+        && request.resource.data.date is string
+        && request.resource.data.className is string
+        && request.resource.data.teacherName is string
+        && request.resource.data.absentRollNumbers is list
+        && request.resource.data.presentCount is int
+        && request.resource.data.absentCount is int
+        && request.resource.data.totalStudents is int
+        && request.resource.data.markedByUid == request.auth.uid
+        && request.resource.data.markedByRole == role();
+    }
+
+    // User role profiles (read own; writes managed by admin/console)
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Students: authenticated staff can read; principal/operator can manage (for seeding/names)
+    match /students/{studentId} {
+      allow read: if hasUserDoc();
+      allow create, update: if isPrincipal() || (isOperator() && isAfter1215IST()) || (isTeacher() && isKnownClass(request.resource.data.className) && assignedClass() == request.resource.data.className && isAfter1215IST());
+      allow delete: if isPrincipal();
+    }
+
+    // Attendance records
+    match /attendance/{attendanceId} {
+      allow read: if hasUserDoc();
+      allow create, update: if canWriteAttendanceClass(request.resource.data.className) && validAttendance();
+      allow delete: if isPrincipal();
+    }
+  }
+}
