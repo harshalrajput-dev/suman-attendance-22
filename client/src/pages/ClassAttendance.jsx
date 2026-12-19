@@ -7,7 +7,7 @@ import { canMarkClass, isAttendanceWindowOpen, sortRolls } from '../lib/authRule
 
 export default function ClassAttendance() {
   const { className } = useParams();
-  const { profile } = useAuth();
+  const { profile, loading: authLoading, refreshProfile } = useAuth();
   const [classInfo, setClassInfo] = useState(null);
   const [students, setStudents] = useState([]);
   const [date, setDate] = useState(todayISO());
@@ -104,12 +104,15 @@ export default function ClassAttendance() {
   const handleSave = async () => {
     setSaving(true);
     try {
+      const activeProfile = profile || await refreshProfile();
+      if (authLoading) throw new Error('Authentication is still loading. Please try again.');
+      if (!activeProfile) throw new Error('Not authenticated. Please log in again.');
       const payload = {
         date,
         className,
         absentRollNumbers: Array.from(absentSet),
       };
-      await api.saveAttendance(payload);
+      await api.saveAttendance(payload, activeProfile);
       showToast('success', `Attendance saved for ${className} on ${formatDateLong(date)}.`);
     } catch (e) {
       showToast('error', e.message || 'Failed to save attendance.');
@@ -137,6 +140,9 @@ export default function ClassAttendance() {
     if (!canMark) { showToast('error', 'You do not have permission to edit student names for this class.'); return; }
     setSavingNames(true);
     try {
+      const activeProfile = profile || await refreshProfile();
+      if (authLoading) throw new Error('Authentication is still loading. Please try again.');
+      if (!activeProfile) throw new Error('Not authenticated. Please log in again.');
       const updates = students.filter((s) => {
         const e = nameEdits[s._id];
         if (!e) return false;
@@ -144,7 +150,7 @@ export default function ClassAttendance() {
       });
       for (const s of updates) {
         const e = nameEdits[s._id];
-        await api.updateStudent(s._id, { name: e.name, gender: e.gender });
+        await api.updateStudent(s._id, { name: e.name, gender: e.gender }, activeProfile);
       }
       // refresh
       const data = await api.getStudents(className);

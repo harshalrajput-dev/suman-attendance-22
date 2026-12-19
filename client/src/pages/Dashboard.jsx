@@ -51,7 +51,7 @@ export default function Dashboard() {
     setNotice('');
     setError('');
     try {
-      const res = await seedDatabase({ force: false });
+      const res = await seedDatabase({ force: false, profile });
       setNotice(res.message || 'Seed completed.');
       await load({ current: true });
     } catch (e) {

@@ -10,7 +10,7 @@ import {
   writeBatch,
   serverTimestamp,
 } from "firebase/firestore";
-import { db } from "../firebase.js";
+import { db, auth } from "../firebase.js";
 import { canMarkClass, isAttendanceWindowOpen, sortClasses, sortRolls } from "./authRules.js";
 
 export const CLASS_DEFS = [
@@ -55,8 +55,55 @@ export function formatDateShort(iso) {
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-export async function seedDatabase({ force = false } = {}) {
+async function waitForAuthUser() {
+  if (auth.currentUser) return auth.currentUser;
+  if (typeof auth.authStateReady === "function") {
+    await auth.authStateReady();
+    return auth.currentUser;
+  }
+  // Fallback for older SDKs: poll briefly while auth initializes.
+  for (let i = 0; i < 20; i++) {
+    if (auth.currentUser) return auth.currentUser;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return auth.currentUser;
+}
+
+async function requireAuthContext(profile) {
+  const user = await waitForAuthUser();
+  if (!user) throw new Error("Not authenticated. Please log in again.");
+  const token = await user.getIdToken();
+  let resolvedProfile = profile;
+  if (!resolvedProfile) {
+    const snap = await getDoc(doc(db, "users", user.uid));
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      resolvedProfile = {
+        uid: user.uid,
+        email: user.email || data.email || "",
+        role: data.role || "",
+        assignedClass: data.assignedClass || null,
+        name: data.name || "",
+      };
+    }
+  }
+  if (!resolvedProfile) throw new Error("Not authenticated. Please log in again.");
+  return { user, token, profile: resolvedProfile };
+}
+
+export async function getAuthHeaders() {
+  const user = await waitForAuthUser();
+  if (!user) return {};
+  const token = await user.getIdToken();
+  return { Authorization: `Bearer ${token}` };
+}
+
+export async function seedDatabase({ force = false, profile = null } = {}) {
   // Seed 243 roll-number students across 4 classes. Idempotent by default.
+  const { profile: activeProfile } = await requireAuthContext(profile);
+  if (activeProfile.role !== "principal" && activeProfile.role !== "operator") {
+    throw new Error("Only Principal/Computer Operator can seed data.");
+  }
   const existingSnap = await getDocs(query(collection(db, "students"), where("className", "==", "9A")));
   if (!force && !existingSnap.empty) {
     // Check if all classes have expected counts; if yes, skip.
@@ -144,13 +191,25 @@ export const api = {
     return { classInfo, students };
   },
 
-  updateStudent: async (id, payload) => {
+  updateStudent: async (id, payload, profile) => {
+    const { profile: activeProfile } = await requireAuthContext(profile);
     const ref = doc(db, "students", id);
     const update = {};
     if (payload.name !== undefined) update.name = String(payload.name).trim();
     if (payload.gender !== undefined) {
       const g = payload.gender;
       update.gender = ["Boy", "Girl", ""].includes(g) ? g : "";
+    }
+    // Client-side guard for clearer UX; Firestore rules enforce server-side.
+    const className = id.split("_")[0];
+    if (!canMarkClass(activeProfile, className, new Date())) {
+      if (activeProfile.role === "teacher" && activeProfile.assignedClass !== className) {
+        throw new Error("You can edit names only for your assigned class.");
+      }
+      if (activeProfile.role !== "principal" && !isAttendanceWindowOpen(new Date())) {
+        throw new Error("Student name editing opens at 12:15 PM IST.");
+      }
+      throw new Error("You are not allowed to edit this class.");
     }
     await updateDoc(ref, update);
     const snap = await getDoc(ref);
@@ -194,14 +253,14 @@ export const api = {
   },
 
   saveAttendance: async (payload, profile) => {
+    const { profile: activeProfile, user } = await requireAuthContext(profile);
     const { date, className, absentRollNumbers } = payload;
-    if (!profile) throw new Error("Not authenticated.");
-    if (!canMarkClass(profile, className, new Date())) {
+    if (!canMarkClass(activeProfile, className, new Date())) {
       const windowOpen = isAttendanceWindowOpen(new Date());
-      if (profile.role === "teacher" && profile.assignedClass !== className) {
+      if (activeProfile.role === "teacher" && activeProfile.assignedClass !== className) {
         throw new Error("You can mark attendance only for your assigned class.");
       }
-      if (!windowOpen && profile.role !== "principal") {
+      if (!windowOpen && activeProfile.role !== "principal") {
         throw new Error("Attendance marking opens at 12:15 PM IST.");
       }
       throw new Error("You are not allowed to mark this class attendance.");
@@ -224,9 +283,9 @@ export const api = {
       absentCount: unique.length,
       totalStudents: classInfo.total,
       markedAt: new Date().toISOString(),
-      markedByUid: profile.uid || "",
-      markedByRole: profile.role || "",
-      markedByName: profile.name || "",
+      markedByUid: activeProfile.uid || user.uid || "",
+      markedByRole: activeProfile.role || "",
+      markedByName: activeProfile.name || "",
     };
 
     const ref = doc(db, "attendance", attendanceDocId(date, className));

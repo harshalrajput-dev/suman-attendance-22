@@ -5,6 +5,19 @@ import { auth, db } from '../firebase.js';
 
 const AuthContext = createContext(null);
 
+async function fetchUserProfile(user) {
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  if (!snap.exists()) return null;
+  const data = snap.data() || {};
+  return {
+    uid: user.uid,
+    email: user.email || data.email || '',
+    role: data.role || '',
+    assignedClass: data.assignedClass || null,
+    name: data.name || '',
+  };
+}
+
 export function AuthProvider({ children }) {
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [profile, setProfile] = useState(null); // {uid,email,role,assignedClass,name}
@@ -12,7 +25,9 @@ export function AuthProvider({ children }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       setLoading(true);
       setFirebaseUser(user);
       if (!user) {
@@ -21,39 +36,46 @@ export function AuthProvider({ children }) {
         return;
       }
       try {
-        const snap = await getDoc(doc(db, 'users', user.uid));
-        if (!snap.exists()) {
+        // Ensure a fresh ID token is available before Firestore reads/writes.
+        await user.getIdToken();
+        const nextProfile = await fetchUserProfile(user);
+        if (!active) return;
+        if (!nextProfile) {
           setProfile(null);
           setError('No role profile found for this account. Please contact the Principal/Admin to create your users/{uid} document.');
           await signOut(auth);
+          if (!active) return;
           setFirebaseUser(null);
         } else {
           setError('');
-          const data = snap.data() || {};
-          setProfile({
-            uid: user.uid,
-            email: user.email || data.email || '',
-            role: data.role || '',
-            assignedClass: data.assignedClass || null,
-            name: data.name || '',
-          });
+          setProfile(nextProfile);
         }
       } catch (e) {
         console.error(e);
+        if (!active) return;
         setProfile(null);
-        setError(e.message || 'Failed to load user profile.');
-        await signOut(auth);
-        setFirebaseUser(null);
+        // Keep Firebase session for transient/network errors so reload can recover.
+        const code = e?.code || '';
+        const transient = code.includes('unavailable') || code.includes('network') || code.includes('offline');
+        if (transient) {
+          setError('Unable to load your profile due to network/Firebase connectivity. Please retry.');
+        } else {
+          setError(e.message || 'Failed to load user profile.');
+          try { await signOut(auth); } catch {}
+          if (!active) return;
+          setFirebaseUser(null);
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     });
-    return () => unsub();
+    return () => { active = false; unsub(); };
   }, []);
 
   const login = async (email, password) => {
     setError('');
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    await cred.user.getIdToken();
     return cred.user;
   };
 
@@ -64,7 +86,19 @@ export function AuthProvider({ children }) {
     setError('');
   };
 
-  const value = useMemo(() => ({ firebaseUser, profile, loading, error, setError, login, logout }), [firebaseUser, profile, loading, error]);
+  const refreshProfile = async () => {
+    const user = auth.currentUser;
+    if (!user) {
+      setProfile(null);
+      return null;
+    }
+    await user.getIdToken(true);
+    const nextProfile = await fetchUserProfile(user);
+    setProfile(nextProfile);
+    return nextProfile;
+  };
+
+  const value = useMemo(() => ({ firebaseUser, profile, loading, error, setError, login, logout, refreshProfile, auth }), [firebaseUser, profile, loading, error]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
