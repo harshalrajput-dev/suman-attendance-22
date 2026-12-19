@@ -4,15 +4,18 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
 
 const AuthContext = createContext(null);
+const ALLOWED_ROLES = new Set(['principal', 'operator', 'teacher']);
 
 async function fetchUserProfile(user) {
   const snap = await getDoc(doc(db, 'users', user.uid));
   if (!snap.exists()) return null;
   const data = snap.data() || {};
+  const role = data.role || '';
+  if (!ALLOWED_ROLES.has(role)) return null;
   return {
     uid: user.uid,
     email: user.email || data.email || '',
-    role: data.role || '',
+    role,
     assignedClass: data.assignedClass || null,
     name: data.name || '',
   };
@@ -42,7 +45,7 @@ export function AuthProvider({ children }) {
         if (!active) return;
         if (!nextProfile) {
           setProfile(null);
-          setError('No role profile found for this account. Please contact the Principal/Admin to create your users/{uid} document.');
+          setError('No authorized role profile found for this account. Please contact the Principal/Admin.');
           await signOut(auth);
           if (!active) return;
           setFirebaseUser(null);

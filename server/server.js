@@ -7,6 +7,7 @@ import { connectDB, getMongoUri } from "./config/db.js";
 import classRoutes from "./routes/classRoutes.js";
 import studentRoutes from "./routes/studentRoutes.js";
 import attendanceRoutes from "./routes/attendanceRoutes.js";
+import { requireAuth } from "./middleware/auth.js";
 
 dotenv.config();
 
@@ -27,6 +28,8 @@ app.use(morgan("dev"));
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", school: "Suman High School - 22 (English Medium)" });
 });
+
+app.use("/api", requireAuth);
 
 app.use("/api/classes", classRoutes);
 app.use("/api/students", studentRoutes);

@@ -5,6 +5,7 @@ export async function getClasses(req, res) {
     const classes = await ClassInfo.find().sort({ order: 1 });
     res.json(classes);
   } catch (err) {
-    res.status(500).json({ message: "Failed to fetch classes", error: err.message });
+    console.error("Failed to fetch classes:", err?.message || err);
+    res.status(500).json({ message: "Failed to fetch classes" });
   }
 }

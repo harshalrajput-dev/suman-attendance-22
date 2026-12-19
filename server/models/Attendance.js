@@ -10,6 +10,9 @@ const attendanceSchema = new mongoose.Schema(
     absentCount: { type: Number, required: true },
     totalStudents: { type: Number, required: true },
     markedAt: { type: Date, default: Date.now },
+    markedByUid: { type: String, required: true },
+    markedByRole: { type: String, required: true, enum: ["principal", "operator", "teacher"] },
+    markedByName: { type: String, default: "" },
   },
   { timestamps: true }
 );

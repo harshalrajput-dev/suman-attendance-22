@@ -1,5 +1,8 @@
 import Attendance from "../models/Attendance.js";
 import ClassInfo from "../models/ClassInfo.js";
+import { canWriteClass } from "../middleware/auth.js";
+
+const KNOWN_CLASSES = new Set(["9A", "9B", "10A", "10B"]);
 
 function isValidDate(date) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(new Date(date).getTime());
@@ -13,11 +16,15 @@ export async function getAttendance(req, res) {
       if (!isValidDate(date)) return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD" });
       filter.date = date;
     }
-    if (className) filter.className = className;
+    if (className) {
+      if (!KNOWN_CLASSES.has(className)) return res.status(400).json({ message: "Invalid className" });
+      filter.className = className;
+    }
     const records = await Attendance.find(filter).sort({ className: 1 });
     res.json(records);
   } catch (err) {
-    res.status(500).json({ message: "Failed to fetch attendance", error: err.message });
+    console.error("Failed to fetch attendance:", err?.message || err);
+    res.status(500).json({ message: "Failed to fetch attendance" });
   }
 }
 
@@ -28,6 +35,8 @@ export async function upsertAttendance(req, res) {
       return res.status(400).json({ message: "Valid date (YYYY-MM-DD) is required" });
     }
     if (!className) return res.status(400).json({ message: "className is required" });
+    if (!KNOWN_CLASSES.has(className)) return res.status(400).json({ message: "Invalid className" });
+    if (!canWriteClass(req.user, className)) return res.status(403).json({ message: "Forbidden" });
 
     const cls = await ClassInfo.findOne({ className });
     if (!cls) return res.status(404).json({ message: "Class not found" });
@@ -53,13 +62,17 @@ export async function upsertAttendance(req, res) {
         absentCount,
         totalStudents: total,
         markedAt: new Date(),
+        markedByUid: req.user.uid,
+        markedByRole: req.user.role,
+        markedByName: req.user.name,
       },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
     res.json({ message: "Attendance saved successfully", record });
   } catch (err) {
-    res.status(500).json({ message: "Failed to save attendance", error: err.message });
+    console.error("Failed to save attendance:", err?.message || err);
+    res.status(500).json({ message: "Failed to save attendance" });
   }
 }
 
@@ -67,10 +80,14 @@ export async function getAttendanceHistory(req, res) {
   try {
     const { className } = req.query;
     const filter = {};
-    if (className) filter.className = className;
+    if (className) {
+      if (!KNOWN_CLASSES.has(className)) return res.status(400).json({ message: "Invalid className" });
+      filter.className = className;
+    }
     const records = await Attendance.find(filter).sort({ date: -1, className: 1 }).limit(200);
     res.json(records);
   } catch (err) {
-    res.status(500).json({ message: "Failed to fetch history", error: err.message });
+    console.error("Failed to fetch history:", err?.message || err);
+    res.status(500).json({ message: "Failed to fetch history" });
   }
 }

@@ -13,6 +13,8 @@ import {
 import { db, auth } from "../firebase.js";
 import { canMarkClass, isAttendanceWindowOpen, sortClasses, sortRolls } from "./authRules.js";
 
+const ALLOWED_ROLES = new Set(["principal", "operator", "teacher"]);
+
 const CLASS_ROSTERS = Object.freeze({
   "9A": Object.freeze({
     1: "AADARSH RAVINDRAKUMAR SINGH",
@@ -569,12 +571,13 @@ async function requireAuthContext(profile) {
     }
   }
   if (!resolvedProfile) throw new Error("Not authenticated. Please log in again.");
+  if (!ALLOWED_ROLES.has(resolvedProfile.role)) throw new Error("Not authorized for this account.");
   return { user, token, profile: resolvedProfile };
 }
 
 export async function getAuthHeaders() {
   const user = await waitForAuthUser();
-  if (!user) return {};
+  if (!user) throw new Error("Not authenticated. Please log in again.");
   const token = await user.getIdToken();
   return { Authorization: `Bearer ${token}` };
 }
@@ -605,6 +608,7 @@ export const api = {
   },
 
   getStudents: async (className) => {
+    await requireAuthContext();
     const classInfo = getClassDef(className);
     if (!classInfo) throw new Error("Class not found");
 
@@ -625,13 +629,9 @@ export const api = {
   },
 
   getAllStudents: async () => {
+    await requireAuthContext();
     const byClass = {};
-    let snap = [];
-    try {
-      snap = (await getDocs(collection(db, "students"))).docs;
-    } catch (err) {
-      console.warn("Unable to load roster names:", err?.message || err);
-    }
+    const snap = (await getDocs(collection(db, "students"))).docs;
     const grouped = new Map(CLASS_DEFS.map((cls) => [cls.className, []]));
     for (const d of snap) {
       const data = d.data();
@@ -676,6 +676,7 @@ export const api = {
   },
 
   getAttendance: async (date, className) => {
+    await requireAuthContext();
     if (date && className) {
       const ref = doc(db, "attendance", attendanceDocId(date, className));
       const snap = await getDoc(ref);
@@ -697,6 +698,7 @@ export const api = {
   },
 
   getAttendanceHistory: async (className) => {
+    await requireAuthContext();
     let records = [];
     if (className) {
       const snap = await getDocs(query(collection(db, "attendance"), where("className", "==", className)));

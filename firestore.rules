@@ -34,6 +34,10 @@ service cloud.firestore {
       return hasUserDoc() && role() == "teacher";
     }
 
+    function hasStaffAccess() {
+      return hasUserDoc() && role() in ["principal", "operator", "teacher"];
+    }
+
     function isKnownClass(className) {
       return className in ["9A", "9B", "10A", "10B"];
     }
@@ -71,14 +75,14 @@ service cloud.firestore {
 
     // Students: authenticated staff can read; principal/operator can manage (for seeding/names)
     match /students/{studentId} {
-      allow read: if hasUserDoc();
-      allow create, update: if isPrincipal() || (isOperator() && isAfter1215IST()) || (isTeacher() && isKnownClass(request.resource.data.className) && assignedClass() == request.resource.data.className && isAfter1215IST());
+      allow read: if hasStaffAccess();
+      allow create, update: if isPrincipal() || (isOperator() && isKnownClass(request.resource.data.className) && isAfter1215IST()) || (isTeacher() && isKnownClass(request.resource.data.className) && assignedClass() == request.resource.data.className && isAfter1215IST());
       allow delete: if isPrincipal();
     }
 
     // Attendance records
     match /attendance/{attendanceId} {
-      allow read: if hasUserDoc();
+      allow read: if hasStaffAccess();
       allow create, update: if canWriteAttendanceClass(request.resource.data.className) && validAttendance();
       allow delete: if isPrincipal();
     }
