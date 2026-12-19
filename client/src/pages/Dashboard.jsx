@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Users, UserCheck, School, CalendarDays, Copy, CheckCircle2, Clock, ArrowRight, Sparkles, BookOpenCheck, Database, RefreshCw, FileText, Lock } from 'lucide-react';
-import { api, todayISO, formatDateLong, seedDatabase } from '../lib/api.js';
+import { api, todayISO, formatDateLong, seedDatabase, getActiveTotal, getClassDef, formatAbsentRolls, formatLeftRolls } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { canMarkClass, canSeed, isAttendanceWindowOpen, sortClasses, sortRolls } from '../lib/authRules.js';
 
@@ -12,6 +12,7 @@ export default function Dashboard() {
   const { profile } = useAuth();
   const [classes, setClasses] = useState([]);
   const [attendance, setAttendance] = useState([]);
+  const [rosters, setRosters] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -27,10 +28,11 @@ export default function Dashboard() {
     setLoading(true);
     setError('');
     try {
-      const [cls, att] = await Promise.all([api.getClasses(), api.getAttendance(today)]);
+      const [cls, att, studentRosters] = await Promise.all([api.getClasses(), api.getAttendance(today), api.getAllStudents()]);
       if (!mountedRef.current) return;
       setClasses(sortClasses(cls));
       setAttendance(sortClasses(att));
+      setRosters(studentRosters);
     } catch (e) {
       if (!mountedRef.current) return;
       setError(e.message || 'Failed to load dashboard data.');
@@ -63,7 +65,7 @@ export default function Dashboard() {
 
   const totals = useMemo(() => {
     const t = { classes: classes.length, boys: 0, girls: 0, total: 0 };
-    for (const c of classes) { t.boys += c.boys || 0; t.girls += c.girls || 0; t.total += c.total || 0; }
+    for (const c of classes) { t.boys += c.boys || 0; t.girls += c.girls || 0; t.total += getActiveTotal(c); }
     return t;
   }, [classes]);
 
@@ -73,45 +75,8 @@ export default function Dashboard() {
     return map;
   }, [attendance]);
 
-  const buildWhatsAppReport = () => {
-    const lines = [];
-    lines.push(`*${SCHOOL}*`);
-    lines.push(`Principal: ${PRINCIPAL}`);
-    lines.push(`Date: ${formatDateLong(today)}`);
-    lines.push(`Academic Year: 2026-27`);
-    lines.push('');
-    lines.push('*Daily Attendance Report*');
-    lines.push('--------------------------------');
-    let totalPresent = 0; let totalAbsent = 0; let totalStudents = 0; let markedCount = 0;
-    for (const c of sortClasses(classes)) {
-      const rec = attendanceByClass[c.className];
-      if (rec) {
-        markedCount++;
-        totalPresent += rec.presentCount; totalAbsent += rec.absentCount; totalStudents += rec.totalStudents;
-        const absents = (rec.absentRollNumbers || []).length ? sortRolls(rec.absentRollNumbers).map((n) => `#${n}`).join(', ') : 'None';
-        lines.push(`*${c.className}* (${c.teacherName})`);
-        lines.push(`Present: ${rec.presentCount}/${rec.totalStudents} | Absent: ${rec.absentCount}`);
-        lines.push(`Absent Roll No: ${absents}`);
-        lines.push('');
-      } else {
-        totalStudents += c.total;
-        lines.push(`*${c.className}* (${c.teacherName})`);
-        lines.push(`Status: PENDING (Not marked yet)`);
-        lines.push('');
-      }
-    }
-    lines.push('--------------------------------');
-    lines.push('*Grand Summary*');
-    lines.push(`Classes Marked: ${markedCount}/${classes.length || 4}`);
-    lines.push(`Present: ${totalPresent}/${totalStudents}`);
-    lines.push(`Absent: ${totalAbsent}`);
-    lines.push('');
-    lines.push('_Sent via Smart Attendance System_');
-    return lines.join('\n');
-  };
-
   const handleCopy = async () => {
-    const text = buildWhatsAppReport();
+    const text = buildWhatsAppReport({ date: today, classes, attendanceByClass, rosters, school: SCHOOL, principal: PRINCIPAL, academicYear: '2026-27' });
     try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }
     catch {
       const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -185,7 +150,7 @@ export default function Dashboard() {
           <KpiCard icon={School} label="Total Classes" value={totals.classes || 4} accent="cyan" loading={loading} />
           <KpiCard icon={Users} label="Total Boys" value={totals.boys || 123} accent="blue" loading={loading} />
           <KpiCard icon={Users} label="Total Girls" value={totals.girls || 120} accent="purple" loading={loading} />
-          <KpiCard icon={UserCheck} label="Total Students" value={totals.total || 243} accent="gold" loading={loading} />
+          <KpiCard icon={UserCheck} label="Total Students" value={totals.total || 244} accent="gold" loading={loading} />
         </div>
       </section>
 
@@ -203,7 +168,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {(loading ? placeholderClasses : sortClasses(classes)).map((c) => {
             const rec = attendanceByClass[c.className];
-            return <ClassStatusCard key={c.className} cls={c} record={rec} loading={loading} canMark={canMarkClass(profile, c.className, now)} windowOpen={windowOpen} profile={profile} />;
+            return <ClassStatusCard key={c.className} cls={c} record={rec} roster={rosters[c.className]} loading={loading} canMark={canMarkClass(profile, c.className, now)} windowOpen={windowOpen} profile={profile} />;
           })}
         </div>
       </section>
@@ -226,10 +191,10 @@ export default function Dashboard() {
 }
 
 const placeholderClasses = [
-  { className: '9A', teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 65 },
-  { className: '9B', teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 68 },
-  { className: '10A', teacherName: "Shailesh Sir", boys: 25, girls: 27, total: 52 },
-  { className: '10B', teacherName: 'Praful Sir', boys: 33, girls: 25, total: 58 },
+  { className: '9A', teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 70 },
+  { className: '9B', teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 70 },
+  { className: '10A', teacherName: "Shailesh Sir", boys: 25, girls: 27, total: 53 },
+  { className: '10B', teacherName: 'Praful Sir', boys: 33, girls: 25, total: 59 },
 ];
 
 function KpiCard({ icon: Icon, label, value, accent, loading }) {
@@ -254,8 +219,9 @@ function KpiCard({ icon: Icon, label, value, accent, loading }) {
   );
 }
 
-function ClassStatusCard({ cls, record, loading, canMark, windowOpen, profile }) {
+function ClassStatusCard({ cls, record, roster, loading, canMark, windowOpen, profile }) {
   const marked = !!record;
+  const activeTotal = getActiveTotal(cls);
   const absent = sortRolls(record?.absentRollNumbers || []);
   const blockedReason = !canMark
     ? (profile?.role === 'teacher' && profile?.assignedClass !== cls.className ? 'Assigned class only' : (!windowOpen && profile?.role !== 'principal' ? 'Opens 12:15 PM IST' : 'No access'))
@@ -281,15 +247,18 @@ function ClassStatusCard({ cls, record, loading, canMark, windowOpen, profile })
         </div>
       </div>
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-        <div className="rounded-lg bg-white/5 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-slate-400">Total</p><p className="text-lg font-bold text-slate-100">{cls.total}</p></div>
+        <div className="rounded-lg bg-white/5 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-slate-400">Total</p><p className="text-lg font-bold text-slate-100">{activeTotal}</p></div>
         <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/10 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-emerald-400/80">Present</p><p className="text-lg font-bold text-emerald-300">{marked ? record.presentCount : '—'}</p></div>
         <div className="rounded-lg bg-rose-500/10 border border-rose-500/10 py-2.5 px-2"><p className="text-[10px] uppercase tracking-wider text-rose-400/80">Absent</p><p className="text-lg font-bold text-rose-300">{marked ? record.absentCount : '—'}</p></div>
       </div>
       <div className="mt-4">
-        <p className="text-[11px] text-slate-400 mb-1.5">Absent Roll Numbers:</p>
+        <p className="text-[11px] text-slate-400 mb-1.5">Absent Roll No &amp; Name:</p>
         {loading ? <div className="h-5 w-32 rounded skeleton" /> : marked ? (
-          absent.length > 0 ? <p className="text-sm text-rose-200 break-words"><span className="font-mono">{absent.join(', ')}</span></p> : <p className="text-sm text-emerald-300 font-medium">All Present ✓</p>
+          absent.length > 0 ? <p className="text-sm text-rose-200 break-words font-mono">{formatAbsentRolls(cls.className, absent, roster)}</p> : <p className="text-sm text-emerald-300 font-medium">All Present ✓</p>
         ) : <p className="text-sm text-slate-500 italic">Attendance not marked yet</p>}
+        {formatLeftRolls(getClassDef(cls.className)) && (
+          <p className="mt-1.5 text-[11px] text-amber-200/80">Left (not counted): <span className="font-mono">{formatLeftRolls(getClassDef(cls.className))}</span></p>
+        )}
       </div>
       <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between gap-3">
         <p className="text-[11px] text-slate-500">Boys: {cls.boys} &bull; Girls: {cls.girls}</p>

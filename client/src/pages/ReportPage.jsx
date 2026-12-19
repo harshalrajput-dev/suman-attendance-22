@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Copy, CheckCircle2, RefreshCw, Printer, FileText } from 'lucide-react';
-import { api, todayISO, formatDateLong } from '../lib/api.js';
+import { api, todayISO, formatDateLong, getActiveTotal, getClassDef, formatAbsentRolls, formatLeftRolls, formatLeftRollNumbers, formatStudentLabel, buildWhatsAppReport, isLeftStudent } from '../lib/api.js';
 import { sortClasses, sortRolls } from '../lib/authRules.js';
 
 const SCHOOL = 'Suman High School - 22 (English Medium)';
 const PRINCIPAL = 'Shivkumar Siddappa Biradar';
 
+const defaultClasses = [
+  { className: '9A', teacherName: "Jayshree Ma'am", total: 70 },
+  { className: '9B', teacherName: "Sejal Ma'am", total: 70 },
+  { className: '10A', teacherName: "Shailesh Sir", total: 53 },
+  { className: '10B', teacherName: 'Praful Sir', total: 59 },
+];
+
 export default function ReportPage() {
   const [date, setDate] = useState(todayISO());
   const [classes, setClasses] = useState([]);
   const [records, setRecords] = useState([]);
+  const [rosters, setRosters] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -18,9 +26,10 @@ export default function ReportPage() {
     setLoading(true);
     setError('');
     try {
-      const [cls, recs] = await Promise.all([api.getClasses(), api.getAttendance(d)]);
+      const [cls, recs, studentRosters] = await Promise.all([api.getClasses(), api.getAttendance(d), api.getAllStudents()]);
       setClasses(sortClasses(cls));
       setRecords(sortClasses(recs));
+      setRosters(studentRosters);
     } catch (e) {
       setError(e.message || 'Failed to load report data.');
     } finally {
@@ -36,51 +45,15 @@ export default function ReportPage() {
     return m;
   }, [records]);
 
-  const reportText = useMemo(() => {
-    const lines = [];
-    lines.push(SCHOOL);
-    lines.push(`Principal: ${PRINCIPAL}`);
-    lines.push(`Date: ${formatDateLong(date)}`);
-    lines.push('Academic Year: 2026-27');
-    lines.push('');
-    lines.push('DAILY ATTENDANCE REPORT (CLASS-WISE, ROLL ORDER)');
-    lines.push('------------------------------------------------');
-    let totalPresent = 0;
-    let totalAbsent = 0;
-    let totalStudents = 0;
-    let markedCount = 0;
-    for (const c of sortClasses(classes.length ? classes : [
-      { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
-      { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
-      { className: '10A', teacherName: "Shailesh Sir", total: 52 },
-      { className: '10B', teacherName: 'Praful Sir', total: 58 },
-    ])) {
-      const r = byClass[c.className];
-      lines.push(`${c.className} (${c.teacherName})`);
-      if (r) {
-        markedCount++;
-        totalPresent += r.presentCount;
-        totalAbsent += r.absentCount;
-        totalStudents += r.totalStudents;
-        const abs = sortRolls(r.absentRollNumbers || []);
-        lines.push(`Present: ${r.presentCount}/${r.totalStudents} | Absent: ${r.absentCount}`);
-        lines.push(`Absent Roll Numbers: ${abs.length ? abs.map((n) => `#${n}`).join(', ') : 'None'}`);
-      } else {
-        totalStudents += c.total;
-        lines.push(`Present: -/${c.total} | Absent: -`);
-        lines.push('Status: PENDING (Not marked yet)');
-      }
-      lines.push('');
-    }
-    lines.push('------------------------------------------------');
-    lines.push('GRAND SUMMARY');
-    lines.push(`Classes Marked: ${markedCount}/${(classes.length || 4)}`);
-    lines.push(`Present: ${totalPresent}/${totalStudents}`);
-    lines.push(`Absent: ${totalAbsent}`);
-    lines.push('');
-    lines.push('Sent via Smart Attendance System');
-    return lines.join('\n');
-  }, [classes, byClass, date]);
+  const reportText = useMemo(() => buildWhatsAppReport({
+    date,
+    classes: classes.length ? classes : defaultClasses,
+    attendanceByClass: byClass,
+    rosters,
+    school: SCHOOL,
+    principal: PRINCIPAL,
+    academicYear: '2026-27',
+  }), [classes, byClass, date, rosters]);
 
   const copy = async () => {
     try {
@@ -99,12 +72,7 @@ export default function ReportPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const displayClasses = sortClasses(classes.length ? classes : [
-    { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
-    { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
-    { className: '10A', teacherName: "Shailesh Sir", total: 52 },
-    { className: '10B', teacherName: 'Praful Sir', total: 58 },
-  ]);
+  const displayClasses = sortClasses(classes.length ? classes : defaultClasses);
 
   return (
     <div className="space-y-6 fade-slide-up">
@@ -158,12 +126,40 @@ export default function ReportPage() {
                 <div><span className="font-display font-bold gold-text text-lg">{c.className}</span> <span className="text-slate-400 text-sm">{c.teacherName}</span></div>
                 {r ? <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-emerald-300">Marked</span> : <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300">Pending</span>}
               </div>
-              <div className="text-sm text-slate-300 mb-2"><span className="text-slate-400">Present:</span> <span className="text-emerald-300 font-semibold">{r ? r.presentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Absent:</span> <span className="text-rose-300 font-semibold">{r ? r.absentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Total:</span> <span className="text-slate-100 font-semibold">{c.total}</span></div>
-              <p className="text-[11px] text-slate-400 mb-1">Absent Roll Numbers (ascending):</p>
-              <p className="text-sm font-mono text-rose-200 break-words">{r ? (abs.length ? abs.map((n) => `#${n}`).join(', ') : 'None (All Present)') : 'Not marked'}</p>
+              <div className="text-sm text-slate-300 mb-2"><span className="text-slate-400">Present:</span> <span className="text-emerald-300 font-semibold">{r ? r.presentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Absent:</span> <span className="text-rose-300 font-semibold">{r ? r.absentCount : '-'}</span> <span className="text-slate-600 mx-2">|</span> <span className="text-slate-400">Total:</span> <span className="text-slate-100 font-semibold">{getActiveTotal(c)}</span></div>
+              <p className="text-[11px] text-slate-400 mb-1">Absent Roll No &amp; Name (ascending):</p>
+              <p className="text-sm font-mono text-rose-200 break-words">{r ? formatAbsentRolls(c.className, abs, rosters[c.className]) : 'Not marked'}</p>
+              {formatLeftRolls(getClassDef(c.className)) && (
+                <p className="mt-1 text-[11px] text-amber-200/80">Left (not counted): <span className="font-mono">{formatLeftRolls(getClassDef(c.className))}</span></p>
+              )}
             </div>
           );
         })}
+      </section>
+
+      <section className="glass rounded-2xl p-5 sm:p-6">
+        <h3 className="font-display text-lg font-semibold text-white mb-1">Roll No &rarr; Student Name</h3>
+        <p className="text-xs text-slate-400 mb-4">Principal / Computer Operator reference roster with LEFT rolls marked.</p>
+        <div className="space-y-5">
+          {displayClasses.map((c) => (
+            <div key={c.className}>
+              <p className="text-sm font-semibold gold-text mb-2">Class {c.className}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                {(rosters[c.className] || []).map((s) => {
+                  const left = isLeftStudent(s);
+                  return (
+                    <div key={s._id || s.rollNumber} className={`flex items-start gap-3 rounded-lg px-3 py-2 border ${left ? 'bg-amber-500/5 border-amber-400/20' : 'bg-white/[0.03] border-white/5'}`}>
+                      <span className={`font-mono font-semibold text-sm flex-shrink-0 ${left ? 'text-amber-200' : 'text-cyan-200'}`}>{s.rollNumber}</span>
+                      <span className={`text-xs sm:text-sm leading-snug break-words ${left ? 'font-semibold text-amber-200' : 'text-slate-100'}`}>
+                        {left ? 'LEFT' : s.name || 'Name not set'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   );

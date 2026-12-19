@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Printer, RefreshCw, CheckCircle2, Clock, Search, FileDown } from 'lucide-react';
-import { api, todayISO, formatDateLong, formatDateShort } from '../lib/api.js';
+import { CalendarDays, Printer, RefreshCw, CheckCircle2, Clock, Search, FileDown, Copy } from 'lucide-react';
+import { api, todayISO, formatDateLong, formatDateShort, getActiveTotal, getClassDef, formatAbsentRolls, formatLeftRolls, buildWhatsAppReport, isLeftStudent } from '../lib/api.js';
 import { sortClasses, sortRolls } from '../lib/authRules.js';
 
 const SCHOOL = 'Suman High School - 22 (English Medium)';
@@ -10,16 +10,19 @@ export default function HistoryPage() {
   const [date, setDate] = useState(todayISO());
   const [classes, setClasses] = useState([]);
   const [records, setRecords] = useState([]);
+  const [rosters, setRosters] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
 
   const load = async (d) => {
     setLoading(true);
     setError('');
     try {
-      const [cls, recs] = await Promise.all([api.getClasses(), api.getAttendance(d)]);
+      const [cls, recs, studentRosters] = await Promise.all([api.getClasses(), api.getAttendance(d), api.getAllStudents()]);
       setClasses(cls);
       setRecords(recs);
+      setRosters(studentRosters);
     } catch (e) {
       setError(e.message || 'Failed to load attendance history.');
     } finally {
@@ -40,12 +43,22 @@ export default function HistoryPage() {
     for (const c of classes) {
       const r = byClass[c.className];
       if (r) { present += r.presentCount; absent += r.absentCount; total += r.totalStudents; marked++; }
-      else { total += c.total; }
+      else { total += getActiveTotal(c); }
     }
     return { present, absent, total, marked };
   }, [classes, byClass]);
 
   const handlePrint = () => window.print();
+
+  const handleCopy = async () => {
+    const text = buildWhatsAppReport({ date, classes: classes.length ? classes : defaultClasses, attendanceByClass: byClass, rosters, school: SCHOOL, principal: PRINCIPAL, academicYear: '2026-27' });
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    }
+    setCopied(true); setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <div className="space-y-6 fade-slide-up">
@@ -71,6 +84,9 @@ export default function HistoryPage() {
             <div className="grid grid-cols-2 sm:flex gap-3">
               <button onClick={() => load(date)} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-sm">
                 <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
+              </button>
+              <button onClick={handleCopy} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold text-sm hover:from-emerald-400 hover:to-teal-400">
+                {copied ? <CheckCircle2 size={16} /> : <Copy size={16} />} {copied ? 'Copied!' : 'Copy WhatsApp'}
               </button>
               <button onClick={handlePrint} className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-[#1a1405] font-semibold text-sm hover:from-amber-400 hover:to-yellow-400">
                 <Printer size={16} /> <span className="hidden min-[390px]:inline">Print / Export</span><span className="min-[390px]:hidden">Print</span>
@@ -105,7 +121,7 @@ export default function HistoryPage() {
         <SummaryCard label="Classes Marked" value={`${totals.marked}/4`} tone="cyan" />
         <SummaryCard label="Total Present" value={totals.present} tone="emerald" />
         <SummaryCard label="Total Absent" value={totals.absent} tone="rose" />
-        <SummaryCard label="Total Students" value={totals.total || 243} tone="amber" />
+        <SummaryCard label="Total Students" value={totals.total || 244} tone="amber" />
       </section>
 
       {/* Records table/cards */}
@@ -128,7 +144,7 @@ export default function HistoryPage() {
                 <th className="py-3 pr-4 font-semibold text-center">Total</th>
                 <th className="py-3 pr-4 font-semibold text-center">Present</th>
                 <th className="py-3 pr-4 font-semibold text-center">Absent</th>
-                <th className="py-3 pr-2 font-semibold">Absent Roll Numbers</th>
+                <th className="py-3 pr-2 font-semibold">Absent Roll No &amp; Name</th>
               </tr>
             </thead>
             <tbody>
@@ -153,18 +169,21 @@ export default function HistoryPage() {
                         </span>
                       )}
                     </td>
-                    <td className="py-3 pr-4 text-center font-semibold text-slate-100">{c.total}</td>
+                    <td className="py-3 pr-4 text-center font-semibold text-slate-100">{getActiveTotal(c)}</td>
                     <td className="py-3 pr-4 text-center font-semibold text-emerald-300">{r ? r.presentCount : '-'}</td>
                     <td className="py-3 pr-4 text-center font-semibold text-rose-300">{r ? r.absentCount : '-'}</td>
                     <td className="py-3 pr-2 text-slate-200">
                       {r ? (
                         r.absentRollNumbers.length > 0 ? (
-                          <span className="font-mono text-rose-200">{r.absentRollNumbers.join(', ')}</span>
+                          <span className="font-mono text-rose-200">{formatAbsentRolls(c.className, r.absentRollNumbers, rosters[c.className])}</span>
                         ) : (
                           <span className="text-emerald-300">All Present</span>
                         )
                       ) : (
                         <span className="text-slate-500 italic">Not marked</span>
+                      )}
+                      {formatLeftRolls(getClassDef(c.className)) && (
+                        <div className="mt-1 text-[11px] text-amber-200/80">Left (not counted): <span className="font-mono">{formatLeftRolls(getClassDef(c.className))}</span></div>
                       )}
                     </td>
                   </tr>
@@ -174,7 +193,7 @@ export default function HistoryPage() {
             <tfoot>
               <tr className="border-t border-amber-400/20 bg-amber-500/5">
                 <td className="py-3 pr-4 font-bold text-amber-200" colSpan={3}>GRAND TOTAL</td>
-                <td className="py-3 pr-4 text-center font-bold text-white">{totals.total || 243}</td>
+                <td className="py-3 pr-4 text-center font-bold text-white">{totals.total || 244}</td>
                 <td className="py-3 pr-4 text-center font-bold text-emerald-300">{totals.present}</td>
                 <td className="py-3 pr-4 text-center font-bold text-rose-300">{totals.absent}</td>
                 <td className="py-3 pr-2 text-slate-300 text-xs">
@@ -206,15 +225,43 @@ export default function HistoryPage() {
                 <span className="text-slate-600 mx-2">|</span>
                 <span className="text-slate-400">Absent:</span> <span className="text-rose-300 font-semibold">{r ? r.absentCount : '-'}</span>
                 <span className="text-slate-600 mx-2">|</span>
-                <span className="text-slate-400">Total:</span> <span className="text-slate-100 font-semibold">{c.total}</span>
+                <span className="text-slate-400">Total:</span> <span className="text-slate-100 font-semibold">{getActiveTotal(c)}</span>
               </div>
               <div className="mt-2 text-sm">
-                <span className="text-slate-400">Absent Roll No: </span>
-                {r ? (absent.length ? <span className="font-mono text-rose-200">{absent.map(n=>'#'+n).join(', ')}</span> : <span className="text-emerald-300">None (All Present)</span>) : <span className="text-slate-500 italic">Not marked</span>}
+                <span className="text-slate-400">Absent Roll No &amp; Name: </span>
+                {r ? (absent.length ? <span className="font-mono text-rose-200">{formatAbsentRolls(c.className, absent, rosters[c.className])}</span> : <span className="text-emerald-300">None (All Present)</span>) : <span className="text-slate-500 italic">Not marked</span>}
               </div>
+              {formatLeftRolls(getClassDef(c.className)) && (
+                <div className="mt-1 text-[11px] text-amber-200/80">Left (not counted): <span className="font-mono">{formatLeftRolls(getClassDef(c.className))}</span></div>
+              )}
             </div>
           );
         })}
+      </section>
+
+      <section className="glass rounded-2xl p-5 sm:p-6 no-print">
+        <h3 className="font-display text-lg font-semibold text-white mb-1">Roll No &rarr; Student Name</h3>
+        <p className="text-xs text-slate-400 mb-4">Principal / Computer Operator reference roster with LEFT rolls marked.</p>
+        <div className="space-y-5">
+          {sortClasses(classes.length ? classes : defaultClasses).map((c) => (
+            <div key={c.className}>
+              <p className="text-sm font-semibold gold-text mb-2">Class {c.className}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                {(rosters[c.className] || []).map((s) => {
+                  const left = isLeftStudent(s);
+                  return (
+                    <div key={s._id || s.rollNumber} className={`flex items-start gap-3 rounded-lg px-3 py-2 border ${left ? 'bg-amber-500/5 border-amber-400/20' : 'bg-white/[0.03] border-white/5'}`}>
+                      <span className={`font-mono font-semibold text-sm flex-shrink-0 ${left ? 'text-amber-200' : 'text-cyan-200'}`}>{s.rollNumber}</span>
+                      <span className={`text-xs sm:text-sm leading-snug break-words ${left ? 'font-semibold text-amber-200' : 'text-slate-100'}`}>
+                        {left ? 'LEFT' : s.name || 'Name not set'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
 
       {/* Print footer note */}
@@ -227,10 +274,10 @@ export default function HistoryPage() {
 }
 
 const defaultClasses = [
-  { className: '9A', teacherName: "Jayshree Ma'am", total: 65 },
-  { className: '9B', teacherName: "Sejal Ma'am", total: 68 },
-  { className: '10A', teacherName: "Shailesh Sir", total: 52 },
-  { className: '10B', teacherName: 'Praful Sir', total: 58 },
+  { className: '9A', teacherName: "Jayshree Ma'am", total: 70 },
+  { className: '9B', teacherName: "Sejal Ma'am", total: 70 },
+  { className: '10A', teacherName: "Shailesh Sir", total: 53 },
+  { className: '10B', teacherName: 'Praful Sir', total: 59 },
 ];
 
 function SummaryCard({ label, value, tone }) {

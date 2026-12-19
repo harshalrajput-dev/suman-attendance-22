@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { CalendarDays, Save, Search, RotateCcw, CheckCircle2, XCircle, UserPlus, X, ArrowLeft, Users, AlertCircle, Lock, Clock } from 'lucide-react';
-import { api, todayISO, formatDateLong } from '../lib/api.js';
+import { api, todayISO, formatDateLong, getActiveTotal, getLeftRolls, isLeftRoll, isLeftStudent, formatStudentLabel } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { canMarkClass, isAttendanceWindowOpen, sortRolls } from '../lib/authRules.js';
 
@@ -67,7 +67,7 @@ export default function ClassAttendance() {
         if (!mounted) return;
         const rec = records.find((r) => r.className === className);
         if (rec) {
-          setAbsentSet(new Set(rec.absentRollNumbers || []));
+          setAbsentSet(new Set((rec.absentRollNumbers || []).filter((r) => !isLeftRoll(className, r))));
         } else {
           setAbsentSet(new Set());
         }
@@ -80,11 +80,18 @@ export default function ClassAttendance() {
     return () => { mounted = false; };
   }, [className, date]);
 
-  const total = classInfo?.total || students.length || 0;
-  const absentCount = absentSet.size;
+  const activeStudents = useMemo(() => students.filter((s) => !isLeftStudent(s)), [students]);
+  const studentByRoll = useMemo(() => new Map(students.map((s) => [Number(s.rollNumber), s])), [students]);
+  const total = getActiveTotal(classInfo) || activeStudents.length || 0;
+  const absentRolls = useMemo(
+    () => Array.from(absentSet).filter((roll) => !isLeftRoll(className, roll)).sort((a, b) => a - b),
+    [absentSet, className]
+  );
+  const absentCount = absentRolls.length;
   const presentCount = Math.max(total - absentCount, 0);
 
   const toggleRoll = (roll) => {
+    if (isLeftRoll(className, roll)) return;
     setAbsentSet((prev) => {
       const next = new Set(prev);
       if (next.has(roll)) next.delete(roll);
@@ -95,10 +102,8 @@ export default function ClassAttendance() {
 
   const markAllPresent = () => { if (!canMark) return; setAbsentSet(new Set()); };
   const markAllAbsent = () => {
-    if (!classInfo) return;
-    const all = new Set();
-    for (let i = 1; i <= classInfo.total; i++) all.add(i);
-    setAbsentSet(all);
+    if (!canMark) return;
+    setAbsentSet(new Set(activeStudents.map((s) => Number(s.rollNumber))));
   };
 
   const handleSave = async () => {
@@ -110,7 +115,7 @@ export default function ClassAttendance() {
       const payload = {
         date,
         className,
-        absentRollNumbers: Array.from(absentSet),
+        absentRollNumbers: absentRolls,
       };
       await api.saveAttendance(payload, activeProfile);
       showToast('success', `Attendance saved for ${className} on ${formatDateLong(date)}.`);
@@ -144,6 +149,7 @@ export default function ClassAttendance() {
       if (authLoading) throw new Error('Authentication is still loading. Please try again.');
       if (!activeProfile) throw new Error('Not authenticated. Please log in again.');
       const updates = students.filter((s) => {
+        if (isLeftStudent(s)) return false;
         const e = nameEdits[s._id];
         if (!e) return false;
         return (e.name || '') !== (s.name || '') || (e.gender || '') !== (s.gender || '');
@@ -210,7 +216,7 @@ export default function ClassAttendance() {
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
                 <span>Boys: <span className="text-slate-200 font-medium">{classInfo?.boys}</span></span>
                 <span>Girls: <span className="text-slate-200 font-medium">{classInfo?.girls}</span></span>
-                <span>Total: <span className="text-slate-200 font-medium">{classInfo?.total}</span></span>
+                <span>Total: <span className="text-slate-200 font-medium">{total}</span> active{classInfo && getLeftRolls(classInfo).length > 0 ? ` (${classInfo.total} rolls · ${getLeftRolls(classInfo).length} LEFT)` : ''}</span>
               </div>
             </div>
           </div>
@@ -310,22 +316,26 @@ export default function ClassAttendance() {
 
         <div className="grid grid-cols-5 min-[390px]:grid-cols-6 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-12 gap-2 sm:gap-2.5">
           {filteredStudents.map((s) => {
-            const isAbsent = absentSet.has(s.rollNumber);
+            const left = isLeftStudent(s);
+            const isAbsent = !left && absentSet.has(s.rollNumber);
             const hasName = Boolean(s.name && s.name.trim());
             return (
               <button
                 key={s._id || s.rollNumber}
                 onClick={() => toggleRoll(s.rollNumber)}
-                title={hasName ? `${s.rollNumber}. ${s.name}${isAbsent ? ' (Absent)' : ' (Present)'}` : `Roll ${s.rollNumber}${isAbsent ? ' (Absent)' : ' (Present)'}`}
-                disabled={!canMark}
-                className={`roll-pill relative min-h-[48px] sm:min-h-[52px] w-full rounded-xl border text-sm sm:text-base font-semibold flex items-center justify-center select-none touch-manipulation ${!canMark ? 'opacity-70 cursor-not-allowed' : ''} ${
-                  isAbsent
-                    ? 'bg-rose-500/20 border-rose-400/60 text-rose-100 shadow-[0_0_0_1px_rgba(251,113,133,0.2)]'
-                    : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/25'
+                title={left ? `Roll ${s.rollNumber} - LEFT (not counted)` : hasName ? `${s.rollNumber}. ${s.name}${isAbsent ? ' (Absent)' : ' (Present)'}` : `Roll ${s.rollNumber}${isAbsent ? ' (Absent)' : ' (Present)'}`}
+                disabled={!canMark || left}
+                className={`roll-pill relative min-h-[48px] sm:min-h-[52px] w-full rounded-xl border text-sm sm:text-base font-semibold flex items-center justify-center select-none touch-manipulation ${(!canMark || left) ? 'opacity-70 cursor-not-allowed' : ''} ${
+                  left
+                    ? 'bg-amber-500/10 border-amber-400/40 text-amber-200'
+                    : isAbsent
+                      ? 'bg-rose-500/20 border-rose-400/60 text-rose-100 shadow-[0_0_0_1px_rgba(251,113,133,0.2)]'
+                      : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100 hover:bg-emerald-500/25'
                 }`}
               >
-                {s.rollNumber}
-                {hasName && (
+                {left && <span className="absolute top-0.5 text-[8px] font-bold tracking-wider text-amber-300">LEFT</span>}
+                <span className={left ? 'mt-2' : ''}>{s.rollNumber}</span>
+                {!left && hasName && (
                   <span className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full ${isAbsent ? 'bg-rose-300' : 'bg-emerald-300'}`} />
                 )}
               </button>
@@ -339,21 +349,42 @@ export default function ClassAttendance() {
 
         {search.trim() === '' && students.length > 0 && (
           <p className="mt-4 text-[11px] text-slate-500">
-            Tip: A small dot under a roll number means a student name is saved for it.
+            Tip: A small dot under a roll number means a student name is saved for it. LEFT rolls are shown in amber and cannot be selected.
           </p>
         )}
+      </section>
+
+      {/* Roll No + Name roster */}
+      <section className="glass rounded-2xl p-5 sm:p-6">
+        <div className="mb-4">
+          <h3 className="font-display text-xl font-semibold text-white">Roll No &rarr; Student Name</h3>
+          <p className="text-xs text-slate-400 mt-1">Full class roster for Principal / Computer Operator reference.</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+          {students.map((s) => {
+            const left = isLeftStudent(s);
+            return (
+              <div key={s._id || s.rollNumber} className={`flex items-start gap-3 rounded-lg px-3 py-2 border ${left ? 'bg-amber-500/5 border-amber-400/20' : 'bg-white/[0.03] border-white/5'}`}>
+                <span className={`font-mono font-semibold text-sm flex-shrink-0 ${left ? 'text-amber-200' : 'text-cyan-200'}`}>{s.rollNumber}</span>
+                <span className={`text-xs sm:text-sm leading-snug break-words ${left ? 'font-semibold text-amber-200' : 'text-slate-100'}`}>
+                  {left ? 'LEFT' : s.name || 'Name not set'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {/* Absent summary & Save */}
       <section className="glass-strong rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
           <div className="flex-1">
-            <h3 className="font-semibold text-white mb-2">Absent Roll Numbers ({absentCount})</h3>
+            <h3 className="font-semibold text-white mb-2">Absent Roll No &amp; Name ({absentCount})</h3>
             {absentCount > 0 ? (
               <div className="flex flex-wrap gap-2">
-                {Array.from(absentSet).sort((a, b) => a - b).map((r) => (
+                {absentRolls.map((r) => (
                   <span key={r} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30 text-rose-200 text-sm font-mono">
-                    {r}
+                    {formatStudentLabel(className, r, studentByRoll.get(r)?.name)}
                     <button onClick={() => toggleRoll(r)} className="ml-0.5 text-rose-300 hover:text-white" aria-label={`Remove ${r}`}>
                       <X size={12} />
                     </button>
@@ -407,25 +438,34 @@ export default function ClassAttendance() {
               <div className="space-y-2">
                 {students.map((s) => {
                   const e = nameEdits[s._id] || { name: '', gender: '' };
+                  const left = isLeftStudent(s);
                   return (
-                    <div key={s._id} className="grid grid-cols-[52px_1fr] sm:grid-cols-[70px_1fr_160px] gap-2 sm:gap-3 items-center bg-white/[0.03] rounded-lg px-3 py-2.5 border border-white/5">
-                      <div className="text-sm font-mono text-cyan-200 font-semibold">#{s.rollNumber}</div>
-                      <input
-                        type="text"
-                        value={e.name}
-                        onChange={(ev) => handleNameChange(s._id, 'name', ev.target.value)}
-                        placeholder="Student name (optional)"
-                        className="w-full min-h-[44px] bg-[#0a1128] border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-400/40"
-                      />
-                      <select
-                        value={e.gender}
-                        onChange={(ev) => handleNameChange(s._id, 'gender', ev.target.value)}
-                        className="col-span-2 sm:col-span-1 w-full min-h-[44px] bg-[#0a1128] border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-400/40"
-                      >
-                        <option value="">Gender</option>
-                        <option value="Boy">Boy</option>
-                        <option value="Girl">Girl</option>
-                      </select>
+                    <div key={s._id} className={`grid grid-cols-[52px_1fr] sm:grid-cols-[70px_1fr_160px] gap-2 sm:gap-3 items-center rounded-lg px-3 py-2.5 border ${left ? 'bg-amber-500/5 border-amber-400/20' : 'bg-white/[0.03] border-white/5'}`}>
+                      <div className={`text-sm font-mono font-semibold ${left ? 'text-amber-200' : 'text-cyan-200'}`}>#{s.rollNumber}</div>
+                      {left ? (
+                        <div className="col-span-2 sm:col-span-2 flex items-center gap-2 text-sm font-semibold text-amber-200">
+                          LEFT <span className="text-[11px] font-normal text-amber-200/60">(not selectable or editable)</span>
+                        </div>
+                      ) : (
+                        <>
+                          <input
+                            type="text"
+                            value={e.name}
+                            onChange={(ev) => handleNameChange(s._id, 'name', ev.target.value)}
+                            placeholder="Student name (optional)"
+                            className="w-full min-h-[44px] bg-[#0a1128] border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-400/40"
+                          />
+                          <select
+                            value={e.gender}
+                            onChange={(ev) => handleNameChange(s._id, 'gender', ev.target.value)}
+                            className="col-span-2 sm:col-span-1 w-full min-h-[44px] bg-[#0a1128] border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-400/40"
+                          >
+                            <option value="">Gender</option>
+                            <option value="Boy">Boy</option>
+                            <option value="Girl">Girl</option>
+                          </select>
+                        </>
+                      )}
                     </div>
                   );
                 })}
