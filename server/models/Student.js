@@ -6,6 +6,9 @@ const studentSchema = new mongoose.Schema(
     rollNumber: { type: Number, required: true },
     name: { type: String, default: "" },
     gender: { type: String, enum: ["Boy", "Girl", ""], default: "" },
+    left: { type: Boolean, default: false },
+    isLeft: { type: Boolean, default: false },
+    status: { type: String, enum: ["active", "left"], default: "active" },
   },
   { timestamps: true }
 );

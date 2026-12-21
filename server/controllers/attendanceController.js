@@ -1,11 +1,28 @@
 import Attendance from "../models/Attendance.js";
 import ClassInfo from "../models/ClassInfo.js";
 import { canWriteClass } from "../middleware/auth.js";
+import { getActiveTotal, isLeftRoll } from "../config/roster.js";
 
 const KNOWN_CLASSES = new Set(["9A", "9B", "10A", "10B"]);
 
 function isValidDate(date) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(new Date(date).getTime());
+}
+
+function normalizeRecord(record) {
+  const obj = typeof record?.toObject === "function" ? record.toObject() : { ...record };
+  const absentRollNumbers = [...new Set((obj.absentRollNumbers || []).map((n) => Number(n)))]
+    .filter((n) => Number.isInteger(n) && n >= 1 && !isLeftRoll(obj.className, n))
+    .sort((a, b) => a - b);
+  const totalStudents = getActiveTotal(obj.className, obj.totalStudents || 0) || obj.totalStudents || 0;
+  const absentCount = absentRollNumbers.length;
+  return {
+    ...obj,
+    absentRollNumbers,
+    totalStudents,
+    absentCount,
+    presentCount: Math.max(totalStudents - absentCount, 0),
+  };
 }
 
 export async function getAttendance(req, res) {
@@ -21,7 +38,7 @@ export async function getAttendance(req, res) {
       filter.className = className;
     }
     const records = await Attendance.find(filter).sort({ className: 1 });
-    res.json(records);
+    res.json(records.map(normalizeRecord));
   } catch (err) {
     console.error("Failed to fetch attendance:", err?.message || err);
     res.status(500).json({ message: "Failed to fetch attendance" });
@@ -42,14 +59,15 @@ export async function upsertAttendance(req, res) {
     if (!cls) return res.status(404).json({ message: "Class not found" });
 
     const total = cls.total;
+    const activeTotal = getActiveTotal(className, total);
     const cleaned = Array.isArray(absentRollNumbers) ? absentRollNumbers : [];
     const unique = [...new Set(cleaned.map((n) => Number(n)))].filter(
-      (n) => Number.isInteger(n) && n >= 1 && n <= total
+      (n) => Number.isInteger(n) && n >= 1 && n <= total && !isLeftRoll(className, n)
     );
     unique.sort((a, b) => a - b);
 
     const absentCount = unique.length;
-    const presentCount = total - absentCount;
+    const presentCount = activeTotal - absentCount;
 
     const record = await Attendance.findOneAndUpdate(
       { date, className },
@@ -60,7 +78,7 @@ export async function upsertAttendance(req, res) {
         absentRollNumbers: unique,
         presentCount,
         absentCount,
-        totalStudents: total,
+        totalStudents: activeTotal,
         markedAt: new Date(),
         markedByUid: req.user.uid,
         markedByRole: req.user.role,
@@ -69,7 +87,7 @@ export async function upsertAttendance(req, res) {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
-    res.json({ message: "Attendance saved successfully", record });
+    res.json({ message: "Attendance saved successfully", record: normalizeRecord(record) });
   } catch (err) {
     console.error("Failed to save attendance:", err?.message || err);
     res.status(500).json({ message: "Failed to save attendance" });
@@ -85,7 +103,7 @@ export async function getAttendanceHistory(req, res) {
       filter.className = className;
     }
     const records = await Attendance.find(filter).sort({ date: -1, className: 1 }).limit(200);
-    res.json(records);
+    res.json(records.map(normalizeRecord));
   } catch (err) {
     console.error("Failed to fetch history:", err?.message || err);
     res.status(500).json({ message: "Failed to fetch history" });

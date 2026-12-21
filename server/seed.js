@@ -4,6 +4,7 @@ import dns from "dns";
 import { connectDB, getMongoUri } from "./config/db.js";
 import ClassInfo from "./models/ClassInfo.js";
 import Student from "./models/Student.js";
+import { CLASS_DEFS, getRosterName, isLeftRoll } from "./config/roster.js";
 
 dotenv.config();
 
@@ -14,12 +15,7 @@ try {
   // ignore if not supported in the current runtime
 }
 
-const classes = [
-  { className: "9A", teacherName: "Shraddha Ma'am", boys: 32, girls: 33, total: 65, order: 1 },
-  { className: "9B", teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 68, order: 2 },
-  { className: "10A", teacherName: "Jayshree Ma'am", boys: 25, girls: 27, total: 52, order: 3 },
-  { className: "10B", teacherName: "Praful Sir", boys: 33, girls: 25, total: 58, order: 4 },
-];
+const classes = CLASS_DEFS;
 
 async function seed() {
   const { uri, source } = getMongoUri();
@@ -45,16 +41,40 @@ async function seed() {
 
     const existing = await Student.countDocuments({ className: cls.className });
     if (existing === 0) {
-      const docs = Array.from({ length: cls.total }, (_, i) => ({
-        className: cls.className,
-        rollNumber: i + 1,
-        name: "",
-        gender: "",
-      }));
+      const docs = Array.from({ length: cls.total }, (_, i) => {
+        const rollNumber = i + 1;
+        const left = isLeftRoll(cls.className, rollNumber);
+        return {
+          className: cls.className,
+          rollNumber,
+          name: left ? "" : getRosterName(cls.className, rollNumber),
+          gender: "",
+          left,
+          isLeft: left,
+          status: left ? "left" : "active",
+        };
+      });
       await Student.insertMany(docs);
       console.log(`Seeded ${cls.total} roll numbers for ${cls.className}`);
     } else {
-      console.log(`Students already exist for ${cls.className} (${existing}). Skipping roll creation.`);
+      for (let rollNumber = 1; rollNumber <= cls.total; rollNumber++) {
+        const left = isLeftRoll(cls.className, rollNumber);
+        await Student.findOneAndUpdate(
+          { className: cls.className, rollNumber },
+          {
+            $set: {
+              className: cls.className,
+              rollNumber,
+              left,
+              isLeft: left,
+              status: left ? "left" : "active",
+              name: left ? "" : getRosterName(cls.className, rollNumber),
+            },
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+      }
+      console.log(`Synced roster for ${cls.className} (${cls.total} rolls).`);
     }
   }
 

@@ -62,7 +62,7 @@ const CLASS_ROSTERS = Object.freeze({
     43: "JARINA ISTAKARALAM ANSARI",
     44: "JYOTHSANA SATISH GOURI",
     45: "KHUSHITAKUNWAR ISWARSINGH RANAWAT",
-    46: "KIRTI PRABHAKAR ENAGANDULA",
+    46: "LEFT",
     47: "KRUTIKA ARUNKUMAR GUMADAVELLI",
     48: "LEFT",
     49: "NEELAM PANNELAL YADAV",
@@ -87,6 +87,7 @@ const CLASS_ROSTERS = Object.freeze({
     68: "VARSHINI NAGRAJ KODAM",
     69: "LEFT",
     70: "YAMUNA BABU GIRIGEL",
+    71: "HITESHWARI VASANT JAGTAP",
   }),
   "9B": Object.freeze({
     1: "ADITYA KALAKHRAJ KORI",
@@ -174,7 +175,7 @@ const CLASS_ROSTERS = Object.freeze({
     11: "HARSHA SHESHADRI SANDUPATLA",
     12: "HARSHVARDHAN NARAYAN DASARI",
     13: "KARTIK NILESH PATIL",
-    14: "KHUSHAL SHAILESHBHAI JOTANIYA",
+    14: "LEFT",
     15: "KRUPAL KHUSHALSINGH RAJPUROHIT",
     16: "MANISH BHOORDAS VAISHNAV",
     17: "PIYUSH AMBUJKUMAR YADAV",
@@ -279,7 +280,7 @@ const CLASS_ROSTERS = Object.freeze({
 });
 
 export const CLASS_DEFS = [
-  { className: "9A", teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 70, order: 1 },
+  { className: "9A", teacherName: "Jayshree Ma'am", boys: 32, girls: 33, total: 71, order: 1 },
   { className: "9B", teacherName: "Sejal Ma'am", boys: 33, girls: 35, total: 70, order: 2 },
   { className: "10A", teacherName: "Shailesh Sir", boys: 25, girls: 27, total: 53, order: 3 },
   { className: "10B", teacherName: "Praful Sir", boys: 33, girls: 25, total: 59, order: 4 },
