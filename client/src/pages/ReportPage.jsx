@@ -20,7 +20,9 @@ export default function ReportPage() {
   const [rosters, setRosters] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   const load = async (d) => {
     setLoading(true);
@@ -56,20 +58,51 @@ export default function ReportPage() {
   }), [classes, byClass, date, rosters]);
 
   const copy = async () => {
+    setError('');
+    setNotice('');
+    setCopied(false);
+    if (loading) { setError('Please wait, report data is still loading.'); return; }
+    const text = reportText?.trim();
+    if (!text) { setError('No report data available to copy.'); return; }
+    setCopying(true);
     try {
-      await navigator.clipboard.writeText(reportText);
+      let copiedOk = false;
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(reportText); copiedOk = true; } catch { copiedOk = false; }
+      }
+      if (!copiedOk) {
+        const ta = document.createElement('textarea');
+        ta.value = reportText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, reportText.length);
+        copiedOk = document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      if (!copiedOk) throw new Error('copy-failed');
+      setCopied(true);
+      setNotice('Ordered report copied. You can paste/share it on WhatsApp.');
+      setTimeout(() => setCopied(false), 2000);
     } catch {
-      const ta = document.createElement('textarea');
-      ta.value = reportText;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: `Attendance Report ${date}`, text: reportText });
+          setNotice('Share dialog opened.');
+          return;
+        }
+      } catch (shareErr) {
+        if (shareErr?.name === 'AbortError') return;
+      }
+      window.prompt('Copy the report manually (Ctrl+C, Enter):', reportText);
+      setError('Automatic copy was blocked. Manual copy dialog opened.');
+    } finally {
+      setCopying(false);
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   const displayClasses = sortClasses(classes.length ? classes : defaultClasses);
@@ -97,6 +130,7 @@ export default function ReportPage() {
       </section>
 
       {error && <div className="no-print rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-rose-200 text-sm">{error}</div>}
+      {notice && <div className="no-print rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-emerald-200 text-sm">{notice}</div>}
 
       <section className="glass-strong rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
@@ -107,8 +141,8 @@ export default function ReportPage() {
               <p className="text-xs text-slate-400">Strict class order: 9A → 9B → 10A → 10B • Roll numbers ascending</p>
             </div>
           </div>
-          <button onClick={copy} className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400">
-            {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />} {copied ? 'Copied!' : 'Copy / Share Ordered Report'}
+          <button type="button" onClick={copy} disabled={copying} className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-60 disabled:cursor-not-allowed">
+            {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />} {copying ? 'Preparing report...' : (copied ? 'Copied!' : 'Copy / Share Ordered Report')}
           </button>
         </div>
         <div className="rounded-xl border border-white/10 bg-[#071022] p-4 overflow-auto">

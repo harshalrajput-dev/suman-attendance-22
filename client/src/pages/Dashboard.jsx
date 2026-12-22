@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Users, UserCheck, School, CalendarDays, Copy, CheckCircle2, Clock, ArrowRight, Sparkles, BookOpenCheck, Database, RefreshCw, FileText, Lock } from 'lucide-react';
-import { api, todayISO, formatDateLong, seedDatabase, getActiveTotal, getClassDef, formatAbsentRolls, formatLeftRolls } from '../lib/api.js';
+import { api, todayISO, formatDateLong, seedDatabase, getActiveTotal, getClassDef, formatAbsentRolls, formatLeftRolls, buildWhatsAppReport } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { canMarkClass, canSeed, isAttendanceWindowOpen, sortClasses, sortRolls } from '../lib/authRules.js';
 
@@ -16,6 +16,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [notice, setNotice] = useState('');
   const [now, setNow] = useState(new Date());
@@ -76,12 +77,51 @@ export default function Dashboard() {
   }, [attendance]);
 
   const handleCopy = async () => {
-    const text = buildWhatsAppReport({ date: today, classes, attendanceByClass, rosters, school: SCHOOL, principal: PRINCIPAL, academicYear: '2026-27' });
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }
-    catch {
-      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-      setCopied(true); setTimeout(() => setCopied(false), 2000);
+    setError('');
+    setNotice('');
+    setCopied(false);
+    if (loading) { setError('Please wait, attendance data is still loading.'); return; }
+    const classList = classes.length ? classes : placeholderClasses;
+    const text = buildWhatsAppReport({ date: today, classes: classList, attendanceByClass, rosters, school: SCHOOL, principal: PRINCIPAL, academicYear: '2026-27' });
+    if (!text || !text.trim()) { setError('No report data available to copy.'); return; }
+    setCopying(true);
+    try {
+      let copiedOk = false;
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(text); copiedOk = true; } catch { copiedOk = false; }
+      }
+      if (!copiedOk) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        copiedOk = document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      if (!copiedOk) throw new Error('copy-failed');
+      setCopied(true);
+      setNotice('Ordered report copied. You can paste/share it on WhatsApp.');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: `Attendance Report ${today}`, text });
+          setNotice('Share dialog opened.');
+          return;
+        }
+      } catch (shareErr) {
+        if (shareErr?.name === 'AbortError') return;
+      }
+      window.prompt('Copy the report manually (Ctrl+C, Enter):', text);
+      setError('Automatic copy was blocked. Manual copy dialog opened.');
+    } finally {
+      setCopying(false);
     }
   };
 
@@ -116,9 +156,9 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex-shrink-0 w-full lg:w-auto space-y-2">
-            <button onClick={handleCopy} className="group w-full lg:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3.5 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400 transition-all active:scale-[0.98]">
+            <button type="button" onClick={handleCopy} disabled={copying} className="group w-full lg:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-3.5 min-h-[48px] rounded-xl font-semibold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-900/30 hover:from-emerald-400 hover:to-teal-400 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed">
               {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />}
-              {copied ? 'Copied for WhatsApp!' : 'Copy / Share Ordered Report'}
+              {copying ? 'Preparing report...' : (copied ? 'Copied for WhatsApp!' : 'Copy / Share Ordered Report')}
             </button>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={handleSeed} disabled={seeding || !canSeed(profile)} className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-xs font-medium disabled:opacity-60" title={canSeed(profile) ? 'Seed class/student data' : 'Only Principal/Operator can seed'}>
